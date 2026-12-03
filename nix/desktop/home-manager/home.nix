@@ -81,7 +81,6 @@ in
 
   home.packages =
     (with pkgs; [
-      # mcaselector
       prismlauncher
       blockbench
       texliveFull
@@ -107,7 +106,6 @@ in
       mission-center
       wl-clipboard
       slurp
-      audacity
       alsa-utils
       alsa-lib
       ffmpeg-full
@@ -135,7 +133,6 @@ in
       android-tools
       grimblast
       localsend
-      blender
       chromium
       element-desktop
       upscayl
@@ -188,7 +185,6 @@ in
       noctalia-shell
       fd
       gh
-      stoat-desktop
       davinci-resolve
       aseprite
       tidal-hifi
@@ -201,19 +197,20 @@ in
       (inputs.zen-browser.packages."${stdenv.hostPlatform.system}".default.override {
         nativeMessagingHosts = [ pkgs.firefoxpwa ];
       })
+      (discord.override {
+        withVencord = true;
+      })
       ###############
       # (pkgs.writeShellScriptBin "beeper" "exec ${beeper}/bin/beeper --enable-features=UseOzonePlatform --ozone-platform=x11")
     ])
     ++ [
+      unstable.audacity_3
+      unstable.mcaselector
+      unstable.stoat-desktop
       noriskclient-sdl
-      unstable.opencode
       unstable.heroic
-      unstable.badlion-client
       unstable.yt-dlp
       unstable.claude-code
-      (unstable.discord.override {
-        withVencord = true;
-      })
       # unstable.winboat
     ];
 

@@ -56,6 +56,7 @@ window-rule {
     match app-id="com.mojang.minecraft"
     match app-id="factorio"
     match app-id="cs2"
+    match app-id=r#".*\.exe"#
 
     open-on-workspace "gaming"
     open-fullscreen true

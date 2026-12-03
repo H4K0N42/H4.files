@@ -11,7 +11,7 @@ Personal NixOS dotfiles for a single machine: host `notoast`, user `hagen`, repo
 ## Commands
 
 ```bash
-# Apply changes (what ~/scripts/update.sh does; nh reads NH_OS_FLAKE / NH_HOME_FLAKE)
+# Apply changes (nh reads NH_OS_FLAKE / NH_HOME_FLAKE, set in home.nix sessionVariables)
 nh os switch -u                  # system generation
 nh home switch -u                # home-manager generation
 
@@ -27,6 +27,10 @@ git submodule update --init      # scripts/external/niri_tweaks
 `flake.lock` files are committed (the ignore rule in `.gitignore` is commented out); `-u` on the
 `nh` commands bumps them.
 
+`~/scripts/update.sh` (also run at login from `startup.kdl`) re-execs itself in a ghostty window and
+runs `nh os switch -u` + `flatpak update`; it spawns `update2.sh` in a second window, which runs
+`nh home switch -u` and `nix profile upgrade --all`.
+
 ## Architecture
 
 Two independent flakes, both pinning `nixos-26.05` and additionally importing `nixos-unstable` as an
@@ -34,12 +38,26 @@ Two independent flakes, both pinning `nixos-26.05` and additionally importing `n
 selectively by appending a second list to `environment.systemPackages` / `home.packages`.
 
 - `nix/desktop/system/` — `nixosConfigurations.notoast`. `configuration.nix` is just an import list of
-  numbered modules: `1-config` (users, nix settings, portals), `2-boot`, `3-nvidia`, `4-devices`,
+  numbered modules: `1-config` (users, nix settings, portals), `2-boot`, `3-amd`, `4-devices`,
   `5-network`, `6-locale`, `7-packages` (system packages **and** all `services`/`programs`/
-  `virtualisation` blocks — this is the largest and most-edited module), `8-ai`.
-  `NH_OS_FLAKE=/etc/nixos`, so this directory is expected to be symlinked to `/etc/nixos`.
+  `virtualisation` blocks — this is the largest and most-edited module), `8-ai` (ollama-rocm), plus
+  the `maccel` flake module. `3-nvidia.nix` is a leftover from a previous GPU and is **not imported**.
+  The flake also applies the `nix-cachyos-kernel` overlay, but `2-boot` currently uses
+  `unstable.linuxPackages` (the cachyos kernel line is commented out).
+  `/etc/nixos` is a symlink to this directory (`NH_OS_FLAKE=/etc/nixos`).
 - `nix/desktop/home-manager/` — `homeConfigurations."hagen"`. `~/.config/home-manager` is a symlink to
   this directory, so `nh home switch` evaluates the repo in place.
+
+### GPU: AMD + ROCm
+
+The GPU is an AMD Radeon RX 9070 (RDNA4, `gfx1201`). `3-amd.nix` sets
+`nixpkgs.config.rocmSupport = true` globally, so packages with a `rocmSupport` flag (e.g. `blender`)
+are built with HIP — and usually built locally, since cache.nixos.org doesn't carry those variants.
+It also links a combined ROCm env to `/opt/rocm` for tools that hardcode that path. ROCm ships its own
+LLVM (currently 22), which clashes with anything else that loads a different `libclang-cpp`/`libLLVM`
+into the same process; `blender` in `7-packages.nix` is wrapped with `LD_PRELOAD` of ROCm's
+`libLLVM` for exactly this reason (otherwise Cycles HIP segfaults on first render). If the ROCm LLVM
+version changes, the wrapper follows it automatically.
 
 ### How config/ reaches the live system (the important part)
 
@@ -79,5 +97,8 @@ Each helper with Python deps is a directory containing `run.sh` + `shell.nix`; `
 so **edit the repo, then `nh home switch`, then run** — running from the repo directly will use the
 old code. `midivol` (MIDI fader → per-app PipeWire volume) and `edgewarp` (outputs touch in
 `outputs.kdl`; 1 px strips on the shared edge warp the cursor to the physically matching x after niri
-moves it across) are launched from `config/niri/startup.kdl`; `soundboard/run.sh` builds PipeWire null-sink/loopback routing.
-`scripts/external/niri_tweaks` is a git submodule (upstream `heyoeyo/niri_tweaks`).
+moves it across) are launched from `config/niri/startup.kdl`, as is `soundboard/run.sh` (a plain
+shell script, not Python, that builds PipeWire null-sink/loopback routing via `pactl`).
+`scripts/external/niri_tweaks` is a git submodule (upstream `heyoeyo/niri_tweaks`). It is the
+exception to the store-copy rule: `startup.kdl` runs `niri_tilemod.py` straight from
+`~/H4.files/scripts/external/niri_tweaks/`, so edits there apply on next launch without a rebuild.

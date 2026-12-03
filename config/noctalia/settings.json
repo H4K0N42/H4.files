@@ -166,6 +166,41 @@
             ],
             "right": [
                 {
+                    "colorizeSystemIcon": "none",
+                    "colorizeSystemText": "none",
+                    "generalTooltipText": "",
+                    "hideMode": "alwaysExpanded",
+                    "icon": "pointer-heart",
+                    "iconPosition": "right",
+                    "id": "CustomButton",
+                    "ipcIdentifier": "",
+                    "leftClickExec": "",
+                    "leftClickUpdateText": false,
+                    "maxTextLength": {
+                        "horizontal": 8,
+                        "vertical": 2
+                    },
+                    "middleClickExec": "",
+                    "middleClickUpdateText": false,
+                    "parseJson": false,
+                    "rightClickExec": "",
+                    "rightClickUpdateText": false,
+                    "showExecTooltip": false,
+                    "showIcon": false,
+                    "showTextTooltip": false,
+                    "textCollapse": "",
+                    "textCommand": "claude -p --no-session-persistence '/usage' --output-format json | jq -r '.result | capture(\"Current session: (?<session>[0-9]+)%\") as $s | capture(\"Current week \\\\(all models\\\\): (?<week>[0-9]+)%\") as $w | if ($s.session | tonumber) < 20 then \"AIW\\n\\($w.week | tonumber | tostring)\" else \"AIH\\n\\($s.session | tonumber | tostring)\" end ' | awk 'NR==1 {print; next} {printf \"%3s\", $0}'",
+                    "textIntervalMs": 30000,
+                    "textStream": false,
+                    "wheelDownExec": "",
+                    "wheelDownUpdateText": false,
+                    "wheelExec": "",
+                    "wheelMode": "unified",
+                    "wheelUpExec": "",
+                    "wheelUpUpdateText": false,
+                    "wheelUpdateText": false
+                },
+                {
                     "blacklist": [
                     ],
                     "chevronColor": "none",

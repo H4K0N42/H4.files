@@ -16,7 +16,7 @@
       gsettings-desktop-schemas
       pciutils
       util-linux
-      vscode
+      # vscode
       nixfmt
       bluez
       bluez-tools
@@ -70,6 +70,18 @@
       pciutils
       nodejs
       mullvad-vpn
+      # Blender's OSL loads libclang-cpp 19, whose unversioned LLVM template symbols
+      # interpose ROCm comgr's LLVM 22 and segfault Cycles HIP on first kernel load.
+      # Preloading ROCm's libLLVM makes it win symbol resolution; OSL still works.
+      (symlinkJoin {
+        name = "blender-${blender.version}";
+        paths = [ blender ];
+        nativeBuildInputs = [ makeWrapper ];
+        postBuild = ''
+          wrapProgram $out/bin/blender \
+            --prefix LD_PRELOAD : ${rocmPackages.llvm.llvm.lib}/lib/libLLVM.so.${lib.versions.majorMinor rocmPackages.llvm.llvm.version}
+        '';
+      })
     ])
     ++ [
       unstable.protonplus
