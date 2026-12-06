@@ -53,6 +53,32 @@ let
         ]
       );
   });
+
+  # noctalia v4 was dropped in 26.11 (only v5 `noctalia` remains). Build the
+  # 26.05 recipes against the current package set: the prebuilt 26.05 binary
+  # links an older mesa-libgbm than the system driver, and mesa refuses the
+  # mismatch ("EGL not available" -> no layer-shell surfaces).
+  noctalia-shell-v4 =
+    let
+      byName = "${inputs.nixpkgs-2605}/pkgs/by-name/no";
+    in
+    (pkgs.callPackage "${byName}/noctalia-shell/package.nix" {
+      # Qt 6.12 rejects the opaque-pointer metatypes ("Meta Types must be fully
+      # defined"). Backport of quickshell 5d5d498 ("use MOC includes instead of
+      # opaque pointer definitions"), rebased onto noctalia-qs 0.0.12.
+      noctalia-qs = (pkgs.callPackage "${byName}/noctalia-qs/package.nix" { }).overrideAttrs (old: {
+        patches = (old.patches or [ ]) ++ [ ./patches/noctalia-qs-qt6.12.patch ];
+      });
+    }).overrideAttrs
+      (old: {
+        # Qt 6.12 added a QtQuick `Color` singleton that shadows noctalia's
+        # qs.Commons `Color`. Pin the import to 6.11 so it isn't imported;
+        # QtQuick.Window re-exports QtQuick at its own version, so pin it too.
+        # (config/noctalia/plugins/* carry the same pin.)
+        postPatch = (old.postPatch or "") + ''
+          find . -name '*.qml' -exec sed -i -E 's/^(\s*)import (QtQuick|QtQuick\.Window)\s*$/\1import \2 6.11/' {} +
+        '';
+      });
 in
 {
   # Home Manager needs a bit of information about you and the paths it should
@@ -75,6 +101,22 @@ in
   programs.ghostty.enable = true;
   programs.superfile.enable = true;
   programs.vicinae.enable = true;
+
+  programs.mpv = {
+    enable = true;
+    scripts = with pkgs.mpvScripts; [
+      uosc
+      thumbfast
+      autoload
+      evafast
+      mpv-webm
+      mpv-cheatsheet-ng
+    ];
+    config = {
+      hwdec = "auto-safe";
+      keep-open = "yes";
+    };
+  };
 
   nixpkgs.config.allowUnfree = true;
   nixpkgs.config.allowBroken = false;
@@ -182,7 +224,6 @@ in
       zoom-us
       mesa-demos
       proton-vpn
-      noctalia-shell
       fd
       gh
       davinci-resolve
@@ -211,6 +252,7 @@ in
       unstable.heroic
       unstable.yt-dlp
       unstable.claude-code
+      noctalia-shell-v4
       # unstable.winboat
     ];
 

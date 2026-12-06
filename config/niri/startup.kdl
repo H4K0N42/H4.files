@@ -11,7 +11,7 @@ spawn-sh-at-startup "sleep 2; niri msg action focus-monitor DP-2 && niri msg act
 spawn-sh-at-startup "sleep 3; com.github.wwmm.easyeffects -w"
 spawn-sh-at-startup "sleep 3; bluetoothctl connect 2C:BE:EB:4A:22:1A"
 spawn-sh-at-startup "sleep 5; eval $(gnome-keyring-daemon --start --components=pkcs11,secrets,ssh,gpg)"
-spawn-sh-at-startup "sleep 5; /nix/store/$(ls -la /nix/store | grep 'polkit-kde-agent' | grep '^d' | awk '{print $9}')/libexec/polkit-kde-authentication-agent-1"
+spawn-sh-at-startup "sleep 5; /run/current-system/sw/libexec/polkit-kde-authentication-agent-1"
 spawn-sh-at-startup "sleep 5; bash /home/hagen/scripts/soundboard/run.sh"
 spawn-sh-at-startup "bash /home/hagen/scripts/discord_opendeck.sh"
 

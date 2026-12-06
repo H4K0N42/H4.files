@@ -12,12 +12,16 @@ the cursor on the edge row, and pushing against it warps too.
 Best effort: a client only sees the cursor while it's over its own surfaces, so
 whether and where it crossed is extrapolated from the last motion on the strip.
 
-Strips sit on the top layer, so a fullscreen window covers them and crossing
-is off on that output while it's fullscreen (keeps games' pointer capture).
+Strips sit on the overlay layer: on the top layer, whichever client maps its
+surfaces last wins, and noctalia (bar, background) routinely covers them. The
+overlay is also above fullscreen windows, so while an output's active window
+is fullscreen its strip gets an empty input region (keeps games' pointer
+capture); that's tracked through niri's event stream.
 """
 
 import json
 import os
+import select
 import subprocess
 import time
 
@@ -36,10 +40,47 @@ STRIP = 10  # px; tall enough that a fast flick still lands on it once
 
 CURSOR_SHAPE_DEFAULT = 1
 
+# event-stream events after which some output's fullscreen state may differ
+FULLSCREEN_EVENTS = {
+    "WorkspacesChanged",
+    "WorkspaceActivated",
+    "WorkspaceActiveWindowChanged",
+    "WindowsChanged",
+    "WindowOpenedOrChanged",
+    "WindowClosed",
+    "WindowLayoutsChanged",
+}
+SETTLE = 0.05  # s of event-stream quiet before re-checking fullscreen
+
+
+def niri_json(what: str):
+    out = subprocess.run(["niri", "msg", "--json", what], capture_output=True, text=True, check=True).stdout
+    return json.loads(out)
+
 
 def niri_outputs() -> dict[str, dict]:
-    out = subprocess.run(["niri", "msg", "--json", "outputs"], capture_output=True, text=True, check=True).stdout
-    return {name: o["logical"] for name, o in json.loads(out).items() if o.get("logical")}
+    return {name: o["logical"] for name, o in niri_json("outputs").items() if o.get("logical")}
+
+
+def fullscreen_outputs() -> set[str]:
+    """Outputs whose active workspace's active window fills the whole output.
+
+    niri's IPC has no fullscreen flag; a fullscreen tile is exactly output-sized.
+    """
+    outs = niri_outputs()
+    active = {
+        ws["active_window_id"]: ws["output"]
+        for ws in niri_json("workspaces")
+        if ws["is_active"] and ws["active_window_id"] is not None
+    }
+    full = set()
+    for win in niri_json("windows"):
+        output = active.get(win["id"])
+        if output in outs and not win["is_floating"]:
+            w, h = win["layout"]["tile_size"]
+            if (round(w), round(h)) == (outs[output]["width"], outs[output]["height"]):
+                full.add(output)
+    return full
 
 
 def to_panel(logical: dict, x: float, y: float) -> tuple[float, float]:
@@ -91,6 +132,9 @@ class EdgeWarp:
         self.cursor_shape = shape_manager.get_pointer(self.pointer)
 
         self.keepalive = []
+        self.strips = {}  # output -> its strip's wl_surface
+        self.no_input = self.compositor.create_region()  # empty: clicks pass through
+        self.disabled = set()  # outputs whose strip is off (fullscreen)
         self.make_strip(LOWER, UPPER, ZwlrLayerSurfaceV1.anchor.top, -1)
         self.make_strip(UPPER, LOWER, ZwlrLayerSurfaceV1.anchor.bottom, +1)
 
@@ -108,9 +152,8 @@ class EdgeWarp:
         """Transparent strip along `edge` of `output`; `direction` points at `other`."""
         anchor = ZwlrLayerSurfaceV1.anchor
         surface = self.compositor.create_surface()
-        # top, not overlay: niri draws fullscreen windows above the top layer
         layer = self.layer_shell.get_layer_surface(
-            surface, self.outputs[output], ZwlrLayerShellV1.layer.top, "edgewarp"
+            surface, self.outputs[output], ZwlrLayerShellV1.layer.overlay, "edgewarp"
         )
         layer.set_anchor(edge | anchor.left | anchor.right)
         layer.set_size(0, STRIP)
@@ -136,7 +179,19 @@ class EdgeWarp:
         surface.commit()
         # (output it sits on, output it warps to, direction towards it)
         surface.user_data = (output, other, direction)
+        self.strips[output] = surface
         self.keepalive += [surface, layer]
+
+    def update_fullscreen(self):
+        full = fullscreen_outputs()
+        for output, surface in self.strips.items():
+            if (output in full) == (output in self.disabled):
+                continue
+            print(f"{output} fullscreen={output in full}", flush=True)
+            surface.set_input_region(self.no_input if output in full else None)
+            surface.commit()
+        self.disabled = full & self.strips.keys()
+        self.display.flush()
 
     def on_enter(self, pointer, serial, surface, sx, sy):
         self.active = surface.user_data
@@ -195,8 +250,24 @@ class EdgeWarp:
         self.display.flush()
 
     def run(self):
-        while self.display.dispatch(block=True) != -1:
-            pass
+        events = subprocess.Popen(["niri", "msg", "--json", "event-stream"], stdout=subprocess.PIPE, text=True)
+        wl_fd = self.display.get_fd()
+        dirty = True
+        while True:
+            self.display.dispatch(block=False)  # anything already queued
+            self.display.flush()
+            ready, _, _ = select.select([wl_fd, events.stdout], [], [], SETTLE if dirty else None)
+            if not ready:  # stream went quiet after fullscreen-relevant events
+                self.update_fullscreen()
+                dirty = False
+                continue
+            if wl_fd in ready and self.display.dispatch(block=True) == -1:
+                break
+            if events.stdout in ready:
+                line = events.stdout.readline()
+                if not line:
+                    raise SystemExit("niri event stream closed")
+                dirty |= next(iter(json.loads(line)), None) in FULLSCREEN_EVENTS
 
 
 if __name__ == "__main__":

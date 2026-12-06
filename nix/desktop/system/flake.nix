@@ -1,6 +1,6 @@
 {
   inputs = {
-    nixpkgs.url = "github:nixos/nixpkgs/nixos-26.05";
+    nixpkgs.url = "github:nixos/nixpkgs/nixos-26.11";
     nixpkgs-unstable.url = "github:nixos/nixpkgs/nixos-unstable";
     nixos-hardware.url = "github:NixOS/nixos-hardware/master";
     nix-cachyos-kernel = {
@@ -11,7 +11,8 @@
     #   url = "github:SteamClientHomebrew/Millennium?dir=packages/nix";
     #   inputs.nixpkgs.follows = "nixpkgs";
     # };
-    maccel.url = "github:Gnarus-G/maccel";
+    #maccel.url = "github:Gnarus-G/maccel";
+    maccel.url = "github:chrisheib/maccel/fix/nixos-kernel-module-install"; # TEMP CHANGE BACK AFTER MERGE
     # hyprland = {
     #   url = "github:hyprwm/Hyprland/v0.52.1";
     #   inputs.nixpkgs.follows = "nixpkgs";
