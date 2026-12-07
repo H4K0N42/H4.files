@@ -64,7 +64,10 @@
     allowUnfree = true;
   };
 
-  # nixpkgs.overlays = [ inputs.millennium.overlays.default ];
+  nixpkgs.overlays = [
+    (final: prev: { linux-firmware = unstable.linux-firmware; })
+    # inputs.millennium.overlays.default
+  ];
 
   nix = {
     settings = {

@@ -23,8 +23,8 @@
     };
 
     # kernelPackages = unstable.cachyosKernels."linuxPackages-cachyos-lts-lto-x86_64-v4";
-    # kernelPackages = unstable.cachyosKernels."linuxPackages-cachyos-latest-lto-x86_64-v4":
-    kernelPackages = unstable.linuxPackages;
+    kernelPackages = unstable.cachyosKernels."linuxPackages-cachyos-latest-lto-x86_64-v4";
+    # kernelPackages = unstable.linuxPackages;
 
     kernelModules = [
       "i2c-dev"
