@@ -140,15 +140,19 @@ deleted automatically). It reads `clips.json` from the repo, not the store copy,
 immediately without a rebuild.
 
 `clipper` (Ctrl+F8) cuts soundboard clips out of a replay. `capture.sh` saves a normal replay, moves the
-new file to `~/Videos/Clips_Queue` and opens `clipper.py` (PySide6, tiled on DP-2; an open window
-picks up new queue files by itself). Clips that overlap in time are joined into one timeline. Selected
+new file to `~/Videos/Clips_Queue` and opens `clipper.py` (PySide6, tiled on DP-2; the window
+stays open when the queue is empty and picks up new files by itself). `~/Videos/Clips/0clipper.sh` links to
+`run.sh`; a double click starts it instead of opening an editor because of a MIME type of its own, set up by hand in
+`~/.local/share/applications/clipper.desktop` and `~/.local/share/mime/packages/clipper.xml` (not in the repo). Clips that overlap in time are joined into one timeline. Selected
 passages get the Audacity macro `Fclipedit` rebuilt in ffmpeg (`audio.py`) plus short fades, and are saved
 to `~/Documents/Soundboard/Hagen` (default `0cue`), optionally with a trigger in autoclip's `clips.json`.
 `corrections.py` learns from edits to the suggested name: a correction seen twice is applied by itself, undoing
 it deletes it. The list lives in `~/.local/share/clipper/corrections.json` (the repo is public).
 The queue must stay outside the soundboard folder, which is backed up to the NAS. The track names in
 `audio.py` follow the `-a` order in `gsr_wrapper.sh`; `decode` lines the tracks up, since the recorder starts them
-up to 0.2 s apart (without that, subtracting a track from "Alles" would not cancel it). `transcribe-cpp.nix` in `autoclip` is shared by both.
+up to 0.2 s apart (without that, subtracting a track from "Alles" would not cancel it). The user's own words in "Alles" are told apart by comparing the levels of microphone and Discord (`own_words`). A passage
+can use other tracks in parts of it (`Passage.zones`). Videos the user keeps go to `~/Videos/Clips` with the suffix
+`_behalten`, so they are not queued again. `transcribe-cpp.nix` in `autoclip` is shared by both.
 
 `downloads` sorts `~/Downloads` into `~/Downloads++` (`dl.py`) and runs a local content search over both
 (`search/`, launched from `startup.kdl`) with a Vicinae extension (`vicinae/`). The extension, the

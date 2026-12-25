@@ -4,6 +4,7 @@ import re
 import tempfile
 import unicodedata
 from difflib import SequenceMatcher
+from functools import cache
 from pathlib import Path
 
 import audio
@@ -15,6 +16,7 @@ HIDDEN = {"0cue", "0not_active"}
 MAX_NAME_BYTES = 200
 SOUNDS = {".mp3", ".wav", ".m4a", ".ogg", ".opus", ".flac"}
 MIN_SIMILARITY = 0.6
+APOSTROPHES = re.compile("['’‘`´]")
 
 
 def subfolders(folder):
@@ -42,12 +44,29 @@ def new_folder(parent, name):
 
 
 def spoken_name(words):
-    text = unicodedata.normalize("NFC", " ".join(words)).lower()
-    return " ".join(re.findall(r"[^\W_]+(?:['’-][^\W_]+)*", text))
+    text = APOSTROPHES.sub("", unicodedata.normalize("NFC", " ".join(words)).lower())
+    return " ".join(re.findall(r"[^\W_]+", text))
 
 
 def people():
     return {"hagen", *(p.name.lower() for p in (ROOT / "freunde").rglob("*") if p.is_dir())}
+
+
+def recent_folders(limit):
+    clips = sorted(((path.stat().st_mtime, path.parent) for path, _ in names()), reverse=True)
+    folders = dict.fromkeys(folder for _, folder in clips if not HIDDEN & set(folder.parts) and folder != ROOT)
+    return list(folders)[:limit]
+
+
+@cache
+def name_words(stem):
+    return spoken_name([stem]).split()
+
+
+def names():
+    for path in ROOT.rglob("*"):
+        if path.suffix.lower() in SOUNDS:
+            yield path, name_words(path.stem)
 
 
 def similar(words, limit=3):
@@ -58,19 +77,29 @@ def similar(words, limit=3):
     matcher = SequenceMatcher(None, autojunk=False)
     matcher.set_seq2(" ".join(words))
     found = []
-    for path in ROOT.rglob("*"):
-        if path.suffix.lower() not in SOUNDS:
-            continue
-        matcher.set_seq1(" ".join(w for w in spoken_name([path.stem]).split() if w not in speakers))
+    for path, name in names():
+        matcher.set_seq1(" ".join(w for w in name if w not in speakers))
         if matcher.real_quick_ratio() >= MIN_SIMILARITY and matcher.quick_ratio() >= MIN_SIMILARITY:
             if (ratio := matcher.ratio()) >= MIN_SIMILARITY:
                 found.append((ratio, path))
     return sorted(found, key=lambda match: -match[0])[:limit]
 
 
+def search(text, limit=5):
+    """Clips that contain every typed word, or its beginning, then those with a similar name."""
+    words = spoken_name([text]).split()
+    if not words:
+        return []
+    found = [(len(name), path) for path, name in names() if all(any(n.startswith(w) for n in name) for w in words)]
+    exact = [path for _, path in sorted(found)[:limit]]
+    if len(exact) == limit:
+        return exact
+    return [*exact, *(path for _, path in similar(words, limit) if path not in exact)][:limit]
+
+
 def file_name(name):
-    name = re.sub(r"[/\x00-\x1f]", " ", unicodedata.normalize("NFC", name))
-    name = " ".join(name.split()).removesuffix(".mp3").strip(" .-")
+    name = APOSTROPHES.sub("", unicodedata.normalize("NFC", name).strip().removesuffix(".mp3"))
+    name = " ".join(re.sub(r"[^\w ]", " ", name).split())
     return name.encode()[:MAX_NAME_BYTES].decode(errors="ignore").strip()
 
 

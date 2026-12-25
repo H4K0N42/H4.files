@@ -15,17 +15,14 @@ FAINT = "#6b6b70"
 PRIMARY = "#3f6bf0"
 PRIMARY_HOVER = "#5a81f5"
 ERROR = "#f87171"
+KEEP = "#f0b429"
 
 SHEET = f"""
 QWidget {{ background: transparent; color: {TEXT}; }}
 QWidget#window, QMessageBox, QMenu {{ background: {CANVAS}; }}
 QFrame#side {{ background: {CANVAS}; }}
 QFrame#left {{ border-right: 1px solid {BORDER}; }}
-QFrame#right {{ border-left: 1px solid {BORDER}; }}
 QFrame#card {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 10px; }}
-QFrame#passage {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 10px; }}
-QFrame#passage:hover {{ background: {RAISED}; }}
-QFrame#passage[active="true"] {{ background: {RAISED}; border: 1px solid {PRIMARY}; }}
 
 QFrame#toast {{ background: {RAISED}; border: 1px solid {INPUT}; border-radius: 12px; }}
 
@@ -49,6 +46,8 @@ QPushButton#quiet:disabled {{ color: #3d3d42; }}
 QPushButton#danger {{ background: #2a1517; border-color: #5c2529; color: {ERROR}; }}
 QPushButton#danger:hover {{ background: #3b1a1d; border-color: #7f3036; }}
 QPushButton#danger:disabled {{ background: {SURFACE}; border-color: {BORDER}; color: {FAINT}; }}
+QPushButton#keep {{ background: #2b1f0e; border-color: #5e4519; color: {KEEP}; }}
+QPushButton#keep:hover {{ background: #3a2a12; border-color: #80602a; }}
 QPushButton#small {{
   background: transparent; border-color: transparent; color: {MUTED};
   padding: 0 8px; min-height: 26px; border-radius: 6px; font-size: 13px;
@@ -76,7 +75,10 @@ QSlider::handle:horizontal {{ width: 14px; margin: -5px 0; border-radius: 7px; b
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
 QScrollBar::handle:vertical {{ background: {INPUT}; border-radius: 3px; min-height: 32px; }}
 QScrollBar::handle:vertical:hover {{ background: {FAINT}; }}
-QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ height: 0; background: none; }}
+QScrollBar:horizontal {{ background: transparent; height: 10px; margin: 2px 0; }}
+QScrollBar::handle:horizontal {{ background: {INPUT}; border-radius: 3px; min-width: 32px; }}
+QScrollBar::handle:horizontal:hover {{ background: {FAINT}; }}
+QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ width: 0; height: 0; background: none; }}
 
 QMenu {{ border: 1px solid {INPUT}; border-radius: 8px; padding: 4px; }}
 QMenu::item {{ padding: 7px 14px; border-radius: 6px; }}

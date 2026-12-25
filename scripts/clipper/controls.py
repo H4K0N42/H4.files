@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QListWidget,
     QListWidgetItem,
     QPushButton,
+    QSizePolicy,
     QStyle,
     QStyledItemDelegate,
     QVBoxLayout,
@@ -154,13 +155,13 @@ class TrackButtons(QWidget):
         self.buttons = []
         self.names = []
         self.enabled = set()
-        self.soloed = None
 
     def show_tracks(self, session, enabled):
         if self.names != session.names:
             for old in self.buttons:
                 old.deleteLater()
             self.names, self.buttons = session.names, []
+            self.setFixedHeight(self.row_height * len(session.names) + AXIS)
             for i, name in enumerate(session.names):
                 made = QPushButton(name, checkable=True)
                 made.setFocusPolicy(Qt.FocusPolicy.NoFocus)
@@ -188,9 +189,9 @@ class TrackButtons(QWidget):
             name = session.names[i]
             if minus:
                 made.setText(f"ohne {name}")
-                made.setToolTip(f"{name} wird aus „Alles“ herausgerechnet")
+                made.setToolTip(f"{name} wird aus „Alles“ herausgerechnet. Nochmal klicken nimmt es zurück")
             else:
-                made.setText(f"{name} (still)" if silent else name)
+                made.setText(name)
                 made.setToolTip("Auf dieser Spur ist nichts zu hören" if silent else self._hint(i, name))
 
     def _hint(self, i, name):
@@ -198,27 +199,21 @@ class TrackButtons(QWidget):
             return "Spur an- oder ausschalten"
         if self._subtracting():
             return f"{name} auch aus „Alles“ herausrechnen"
-        if 0 in self.enabled or (self.enabled == {i} and self.soloed == i):
-            clicks = "Zweimal" if 0 in self.enabled else "Nochmal"
-            return f"{clicks} klicken: „Alles“ ohne {name}"
+        if 0 in self.enabled:
+            return f"{name} aus „Alles“ herausrechnen. Nur {name} hören: erst „Alles“ ausschalten"
         return "Spur an- oder ausschalten"
 
     def _subtracting(self):
         return any(track < 0 for track in self.enabled)
 
     def _toggle(self, i):
-        soloed, self.soloed = self.soloed, None
         if self.names != audio.TRACK_NAMES:
             chosen = self.enabled ^ {i}
         elif i == 0:
             chosen = set() if self.enabled == {0} else {0}
-        elif self._subtracting():
-            chosen = self.enabled ^ {-i}
         elif 0 in self.enabled:
-            # "Alles" already contains the other tracks, so both together would double them.
-            chosen, self.soloed = {i}, i
-        elif self.enabled == {i} and soloed == i:
-            chosen = {0, -i}
+            # "Alles" already contains the other tracks, so they can only be taken out of it.
+            chosen = self.enabled ^ {-i}
         else:
             chosen = self.enabled ^ {i}
         self.changed.emit(chosen)
@@ -232,7 +227,11 @@ class FolderInput(QLineEdit):
         self.setFixedWidth(170)
 
     def event(self, event):
-        if event.type() == QEvent.Type.ShortcutOverride and event.key() == Qt.Key.Key_Escape:
+        if event.type() == QEvent.Type.ShortcutOverride and event.key() in (
+            Qt.Key.Key_Escape,
+            Qt.Key.Key_Return,
+            Qt.Key.Key_Enter,
+        ):
             event.accept()
             return True
         return super().event(event)
@@ -267,6 +266,15 @@ class FolderPicker(QWidget):
         self._trim(0)
         self._add_level(library.ROOT)
         self.changed.emit()
+
+    def select(self, folder):
+        self.reset()
+        for depth, name in enumerate(folder.relative_to(library.ROOT).parts):
+            chips = self.levels[depth].findChildren(QPushButton) if depth < len(self.levels) else []
+            chip = next((chip for chip in chips if chip.isCheckable() and chip.toolTip() == name), None)
+            if not chip:
+                return
+            chip.click()
 
     @property
     def target(self):
@@ -374,51 +382,148 @@ class FolderPicker(QWidget):
         self.changed.emit()
 
 
-class Card(QFrame):
-    clicked = Signal()
+class RecentFolders(QWidget):
+    chosen = Signal(object)
 
-    def __init__(self, title, tip):
-        super().__init__(objectName="passage", toolTip=tip)
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.box = QVBoxLayout(self, spacing=2)
-        self.box.setContentsMargins(14, 10, 8, 6)
-        self.box.addWidget(QLabel(title, wordWrap=True, textFormat=Qt.TextFormat.PlainText))
+    def __init__(self):
+        super().__init__()
+        self.box = QVBoxLayout(self, spacing=6)
+        self.box.setContentsMargins(0, 0, 0, 0)
+        self.box.addWidget(QLabel("Zuletzt benutzt", objectName="section"))
+        self.row = None
 
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
-            self.clicked.emit()
+    def refresh(self):
+        if self.row:
+            self.row.hide()
+            self.row.deleteLater()
+        folders = library.recent_folders(6)
+        self.setVisible(bool(folders))
+        self.row = FlowRow()
+        for folder in folders:
+            tip = " / ".join(folder.relative_to(library.ROOT).parts)
+            name = folder.name if len(folder.name) <= 28 else folder.name[:27] + "…"
+            self.row.flow.addWidget(button(name, lambda folder=folder: self.chosen.emit(folder), "chip", tip))
+        self.box.addWidget(self.row)
 
 
-class PassageCard(Card):
-    def __init__(self, title, details, remove):
-        super().__init__(title, "Anklicken: anhören und anpassen")
-        row = QHBoxLayout()
-        row.addWidget(QLabel(details, objectName="hint"), 1)
-        self.listen_button = button("Anhören", self.clicked.emit, "small")
-        self.remove_button = button("Entfernen", remove, "small")
+class ElidedLabel(QLabel):
+    def __init__(self, text="", **options):
+        super().__init__(text, **options)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+
+    def paintEvent(self, _):
+        painter = QPainter(self)
+        text = self.fontMetrics().elidedText(self.text(), Qt.TextElideMode.ElideRight, self.width())
+        painter.setPen(self.palette().color(self.foregroundRole()))
+        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, text)
+
+
+def folder_name(path):
+    return " / ".join(path.parent.relative_to(library.ROOT).parts) or "Soundboard"
+
+
+class FoundClips(QWidget):
+    clicked = Signal(object)
+
+    def __init__(self, rows):
+        super().__init__()
+        box = QVBoxLayout(self, spacing=2)
+        box.setContentsMargins(0, 0, 0, 0)
+        self.heading = QLabel("Hast du schon", objectName="section")
+        box.addWidget(self.heading)
+        self.paths = []
+        self.rows = []
+        for i in range(rows):
+            made = button("", lambda i=i: self.clicked.emit(self.paths[i]), "small", "Anklicken zum Anhören")
+            folder = QLabel(objectName="hint", textFormat=Qt.TextFormat.PlainText)
+            row = QHBoxLayout(spacing=10)
+            row.addWidget(made)
+            row.addWidget(folder)
+            row.addStretch()
+            box.addLayout(row)
+            self.rows.append((made, folder))
+        self.show_paths([])
+
+    def show_paths(self, paths):
+        self.paths = paths
+        self.heading.setVisible(bool(paths))
+        for i, (made, folder) in enumerate(self.rows):
+            made.setVisible(i < len(paths))
+            folder.setVisible(i < len(paths))
+            if i < len(paths):
+                name = paths[i].stem
+                made.setText(name if len(name) <= 44 else name[:43] + "…")
+                folder.setText(folder_name(paths[i]))
+
+
+class SelectionBar(QFrame):
+    """Always there, so that the text below stays in place when something gets selected."""
+
+    listened = Signal()
+    removed = Signal()
+    match_clicked = Signal(object)
+
+    def __init__(self):
+        super().__init__(objectName="card")
+        self.setFixedHeight(62)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.title = ElidedLabel(textFormat=Qt.TextFormat.PlainText)
+        self.title.setMinimumWidth(200)
+        self.length = QLabel(objectName="hint")
+        self.listen_button = button("Anhören", self.listened.emit, "small")
+        self.remove_button = button("Entfernen", self.removed.emit, "small")
+        self.match_label = QLabel("Hast du vielleicht schon", objectName="hint")
+        self.match_box = QHBoxLayout(spacing=6)
+        row = QHBoxLayout(self, spacing=10)
+        row.setContentsMargins(20, 8, 10, 8)
+        row.addWidget(self.title, 1)
+        row.addWidget(self.length)
         row.addWidget(self.listen_button)
         row.addWidget(self.remove_button)
-        self.box.addLayout(row)
+        row.addSpacing(10)
+        row.addWidget(self.match_label)
+        row.addLayout(self.match_box)
+        self.show_passage(None)
 
-    def set_active(self, active):
-        self.setProperty("active", active)
-        self.style().unpolish(self)
-        self.style().polish(self)
+    def show_passage(self, title, length=""):
+        chosen = title is not None
+        self.title.setText((title or "Ohne Text") if chosen else "Markiere im Text, was du als Clip haben willst.")
+        self.title.setToolTip(title or "")
+        self.length.setText(length)
+        for widget in (self.length, self.listen_button, self.remove_button):
+            widget.setVisible(chosen)
+        self.show_matches([])
 
+    def show_matches(self, matches):
+        while item := self.match_box.takeAt(0):
+            item.widget().hide()
+            item.widget().deleteLater()
+        self.match_label.setVisible(bool(matches))
+        for ratio, path in matches:
+            name = path.stem if len(path.stem) <= 26 else path.stem[:25] + "…"
+            percent = f"{ratio:.0%}".replace("%", " %")
+            tip = f"{path.stem}\n{folder_name(path)}\nAnklicken zum Anhören"
+            self.match_box.addWidget(
+                button(f"{name}  {percent}", lambda path=path: self.match_clicked.emit(path), "chip", tip)
+            )
+        self._fit()
 
-class MatchCard(Card):
-    def __init__(self, ratio, path):
-        super().__init__(path.stem, "Anklicken: diesen Clip anhören")
-        self.box.setContentsMargins(14, 10, 14, 10)
-        folder = " / ".join(path.parent.relative_to(library.ROOT).parts) or "Soundboard"
-        details = QLabel(f"{ratio:.0%} · {folder}".replace("%", " %"), objectName="hint", wordWrap=True)
-        details.setTextFormat(Qt.TextFormat.PlainText)
-        self.box.addWidget(details)
+    def _fit(self):
+        """Leaves out the least similar matches when the window is too narrow for all."""
+        chips = [self.match_box.itemAt(i).widget() for i in range(self.match_box.count())]
+        for chip in chips:
+            chip.show()
+        self.match_label.setVisible(bool(chips))
+        while chips and self.layout().totalMinimumSize().width() > self.width():
+            chips.pop().hide()
+            self.match_label.setVisible(bool(chips))
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
 
 
 class Toast(QFrame):
-    expired = Signal()
-
     def __init__(self, parent):
         super().__init__(parent, objectName="toast")
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
@@ -430,7 +535,7 @@ class Toast(QFrame):
         row.addWidget(self.undo_button)
         self.action = None
         self.timer = QTimer(self, singleShot=True, interval=5000)
-        self.timer.timeout.connect(self._expire)
+        self.timer.timeout.connect(self.hide)
         self.hide()
 
     def offer(self, text, action):
@@ -449,7 +554,3 @@ class Toast(QFrame):
         self.timer.stop()
         self.hide()
         self.action()
-
-    def _expire(self):
-        self.hide()
-        self.expired.emit()

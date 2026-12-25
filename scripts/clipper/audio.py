@@ -13,9 +13,11 @@ RATE = 48000
 ENV_RATE = 100
 ENV_STEP = RATE // ENV_RATE
 TRACK_NAMES = ["Alles", "Spiel", "Discord", "Mikro"]
-# Decoded tracks can exceed full scale, so they are stored a bit quieter.
-HEADROOM = 0.75
+DISCORD, MICROPHONE = 2, 3
+# Decoded tracks can exceed full scale, so they are stored quieter.
+HEADROOM = 0.5
 FULL_SCALE = 32768 * HEADROOM
+KEPT = "_behalten"
 LOUDNESS = -16
 LIMIT_DB = -1.5
 LEAD = 0.06
@@ -87,13 +89,39 @@ def heard(tracks):
     return {track for track in tracks if track >= 0}
 
 
+def audible(enabled, track, combined):
+    return -track not in enabled if combined and track and 0 in enabled else track in enabled
+
+
+def switched(enabled, track, on, combined):
+    """`combined` tells that track 0 is "Alles", which already contains the others."""
+    if combined and track == 0:
+        return {0} if on else heard(enabled) - {0}
+    if combined and 0 in enabled:
+        return enabled - {-track} if on else enabled | {-track}
+    return enabled | {track} if on else enabled - {track}
+
+
+def spans(start, end, enabled, zones):
+    """Splits a stretch of time wherever another set of tracks applies."""
+    parts = []
+    for first, last, tracks in [*sorted(zones, key=lambda zone: zone[0]), (end, end, enabled)]:
+        first, last = max(first, start), min(last, end)
+        if first > start:
+            parts.append((start, first, set(enabled)))
+        if last > first:
+            parts.append((first, last, set(tracks)))
+        start = max(start, last)
+    return parts
+
+
 def load(path):
     return np.frombuffer(ffmpeg("-i", path, "-vn", *raw(), "-").stdout, np.float32).reshape(-1, 2)
 
 
 def end_time(path):
     try:
-        return datetime.strptime(path.stem, "Replay_%Y-%m-%d_%H-%M-%S").timestamp()
+        return datetime.strptime(path.stem.removesuffix(KEPT), "Replay_%Y-%m-%d_%H-%M-%S").timestamp()
     except ValueError:
         return path.stat().st_mtime
 
@@ -131,6 +159,14 @@ def kept(start, end, cuts):
         start = max(start, b)
     parts.append((start, end))
     return [(a, b) for a, b in parts if b - a > 0.001]
+
+
+def without(cuts, regions):
+    """The cuts minus the regions; slivers too small to grab disappear as well."""
+    for low, high in regions:
+        cuts = [part for a, b in cuts for part in ((a, min(b, low)), (max(a, high), b))]
+        cuts = [(a, b) for a, b in cuts if b - a > 0.04]
+    return sorted(set(cuts))
 
 
 def after(parts, moment):
@@ -232,16 +268,62 @@ class Session:
         similarity = score[shift] / (np.linalg.norm(match) * np.linalg.norm(needle) + 1)
         return min(first + shift - position, len(self.tracks[0])) if similarity > 0.7 else expected
 
-    def mix(self, start, end, enabled, cuts=()):
+    def own_words(self, track):
+        """What the user said themselves. In "Alles" the louder one of microphone and Discord tells."""
+        words = self.words.get(track, [])
+        if self.names is not TRACK_NAMES or track not in (0, MICROPHONE):
+            return set()
+        if track == MICROPHONE:
+            return set(words)
+
+        def level(track, word):
+            first, last = round(word[1] * ENV_RATE), round(word[2] * ENV_RATE)
+            part = self.envelopes[track][first : max(last, first + 8)]
+            return float(np.sqrt(np.square(part).mean())) if len(part) else 0.0
+
+        own = []
+        for word in words:
+            microphone, discord = level(MICROPHONE, word), level(DISCORD, word)
+            # The model often starts a sentence too early, where nobody is audible yet.
+            unclear = microphone < 0.01 and discord < 0.01 and self.envelopes[DISCORD].max() > 0.02
+            own.append(None if unclear else microphone > max(0.01, discord))
+        for i in reversed(range(len(words) - 1)):
+            if own[i] is None and words[i + 1][1] - words[i][2] < 0.7:
+                own[i] = own[i + 1]
+        for i in range(1, len(words) - 1):
+            close = words[i + 1][1] - words[i][2] < 0.3 and words[i][1] - words[i - 1][2] < 0.3
+            if close and own[i - 1] == own[i + 1]:
+                own[i] = own[i - 1]
+        return {word for word, mine in zip(words, own) if mine}
+
+    def muted_words(self, enabled):
+        return self.own_words(0) if -MICROPHONE in enabled else set()
+
+    def mix(self, start, end, enabled, cuts=(), zones=()):
         if not cuts:
-            return self._mix(start, end, enabled)
-        parts = [self._mix(a, b, enabled) for a, b in kept(start, end, cuts)]
+            return self._mix_zones(start, end, enabled, zones)
+        parts = [self._mix_zones(a, b, enabled, zones) for a, b in kept(start, end, cuts)]
         ramp = np.linspace(0, 1, RATE // 200, dtype=np.float32)[:, None]
         for before, after in zip(parts, parts[1:]):
             size = min(len(ramp), len(before), len(after))
             before[len(before) - size :] *= ramp[:size][::-1]
             after[:size] *= ramp[:size]
         return np.concatenate(parts) if parts else np.zeros((0, 2), np.float32)
+
+    def _mix_zones(self, start, end, enabled, zones):
+        parts = spans(start, end, enabled, zones)
+        if len(parts) < 2:
+            return self._mix(start, end, parts[0][2] if parts else enabled)
+        mixed = self._mix(start, end, parts[0][2])
+        ramp = RATE // 100
+        for first, _, tracks in parts[1:]:
+            offset = round(first * RATE) - round(start * RATE)
+            rest = self._mix(first, end, tracks)[: len(mixed) - offset]
+            size = min(ramp, len(rest))
+            gain = np.linspace(0, 1, size, dtype=np.float32)[:, None]
+            rest[:size] = rest[:size] * gain + mixed[offset : offset + size] * (1 - gain)
+            mixed[offset : offset + len(rest)] = rest
+        return mixed
 
     def _mix(self, start, end, enabled):
         first, last = max(0, round(start * RATE)), round(end * RATE)
@@ -297,6 +379,26 @@ def fades(audio, longest):
     return [min(longest, quiet) if quiet >= 0.04 else longest for quiet in quiet_edges(envelope(audio))]
 
 
+def limit(audio, ceiling):
+    """Turns loud spots down slowly, since a fast limiter follows the single sound waves and distorts voices."""
+    size, reach = RATE // 1000, 80
+    count = -(-len(audio) // size)
+    peaks = np.abs(np.pad(audio, ((0, count * size - len(audio)), (0, 0))).reshape(count, size * 2)).max(axis=1)
+    if not count or peaks.max() <= ceiling:
+        return audio
+    needed = np.pad(np.minimum(1, ceiling / np.maximum(peaks, 1e-9)), 2 * reach + 1, mode="edge")
+    lowest = np.lib.stride_tricks.sliding_window_view(needed, 2 * reach + 3).min(axis=1)
+    window = np.hanning(2 * reach + 1)
+    gain = np.convolve(lowest, window / window.sum(), "valid")
+    audio = audio.copy()
+    turned = np.flatnonzero(np.diff(np.pad(gain[:count] < 0.9999, 2).astype(int)))
+    for first, last in zip(turned[::2], turned[1::2]):
+        part = slice(max(0, first - 2) * size, min(last * size, len(audio)))
+        places = (np.arange(part.start, part.stop) + 0.5) / size - 0.5
+        audio[part] *= np.interp(places, np.arange(count), gain[:count]).astype(np.float32)[:, None]
+    return audio
+
+
 def render(audio, fade):
     """The Audacity macro Fclipedit, followed by fades."""
     if not len(audio) or np.abs(audio).max() < 0.001:
@@ -306,16 +408,13 @@ def render(audio, fade):
     if level <= -69:
         level = 20 * np.log10(np.sqrt(np.square(audio).mean()))
     duration = len(audio) / RATE
-    fade_in, fade_out = fades(audio, fade)
-    filters = [
-        f"volume={LOUDNESS - level:.2f}dB",
-        f"alimiter=limit={10 ** (LIMIT_DB / 20):.4f}:attack=5:release=50:level=0:latency=1",
-    ]
+    audio = limit(audio * 10 ** ((LOUDNESS - level) / 20), 10 ** (LIMIT_DB / 20))
     if fade > 0:
-        filters += [f"afade=t=in:d={fade_in:.3f}", f"afade=t=out:st={duration - fade_out:.3f}:d={fade_out:.3f}"]
-    output = ffmpeg(*raw(), "-i", "-", "-af", ",".join(filters), *raw(), "-", data=audio.tobytes()).stdout
-    return np.frombuffer(output, np.float32).reshape(-1, 2)
+        fade_in, fade_out = fades(audio, fade)
+        moments = np.arange(len(audio), dtype=np.float32) / RATE
+        audio *= np.interp(moments, (0, fade_in, duration - fade_out, duration), (0, 1, 1, 0))[:, None]
+    return audio.astype(np.float32)
 
 
 def encode(audio, path):
-    ffmpeg(*raw(), "-i", "-", "-c:a", "libmp3lame", "-q:a", 2, path, data=audio.tobytes())
+    ffmpeg(*raw(), "-i", "-", "-c:a", "libmp3lame", "-b:a", "320k", path, data=audio.tobytes())
