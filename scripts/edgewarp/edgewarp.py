@@ -63,10 +63,6 @@ def niri_outputs() -> dict[str, dict]:
 
 
 def fullscreen_outputs() -> set[str]:
-    """Outputs whose active workspace's active window fills the whole output.
-
-    niri's IPC has no fullscreen flag; a fullscreen tile is exactly output-sized.
-    """
     outs = niri_outputs()
     active = {
         ws["active_window_id"]: ws["output"]
@@ -84,7 +80,6 @@ def fullscreen_outputs() -> set[str]:
 
 
 def to_panel(logical: dict, x: float, y: float) -> tuple[float, float]:
-    """An output-bound virtual pointer takes untransformed panel coordinates."""
     w, h = logical["width"], logical["height"]
     match logical["transform"]:
         case "Normal":
@@ -104,7 +99,7 @@ class EdgeWarp:
         self.display.connect()
 
         self.globals = {}
-        self.outputs = {}  # name -> wl_output
+        self.outputs = {}
         self.registry = registry = self.display.get_registry()
         registry.dispatcher["global"] = self.on_global
         self.display.roundtrip()
@@ -133,17 +128,17 @@ class EdgeWarp:
         self.relative.dispatcher["relative_motion"] = self.on_relative_motion
         self.cursor_shape = shape_manager.get_pointer(self.pointer)
 
-        self.closed = False  # niri dropped a strip (its output was disconnected)
+        self.closed = False
         self.keepalive = []
-        self.strips = {}  # output -> its strip's wl_surface
-        self.no_input = self.compositor.create_region()  # empty: clicks pass through
-        self.disabled = set()  # outputs whose strip is off (fullscreen)
+        self.strips = {}
+        self.no_input = self.compositor.create_region()
+        self.disabled = set()
         self.make_strip(LOWER, UPPER, ZwlrLayerSurfaceV1.anchor.top, -1)
         self.make_strip(UPPER, LOWER, ZwlrLayerSurfaceV1.anchor.bottom, +1)
 
-        self.active = None  # strip the cursor is on
-        self.x = self.y = 0.0  # last position on it
-        self.dx = self.dy = 0.0  # last motion on it
+        self.active = None
+        self.x = self.y = 0.0
+        self.dx = self.dy = 0.0
 
     def on_global(self, registry, name, interface, version):
         if interface == "wl_output":
@@ -152,7 +147,6 @@ class EdgeWarp:
             self.globals[interface] = (name, version)
 
     def make_strip(self, output, other, edge, direction):
-        """Transparent strip along `edge` of `output`; `direction` points at `other`."""
         anchor = ZwlrLayerSurfaceV1.anchor
         surface = self.compositor.create_surface()
         layer = self.layer_shell.get_layer_surface(
@@ -180,7 +174,6 @@ class EdgeWarp:
         layer.dispatcher["configure"] = configure
         layer.dispatcher["closed"] = lambda l: setattr(self, "closed", True)
         surface.commit()
-        # (output it sits on, output it warps to, direction towards it)
         surface.user_data = (output, other, direction)
         self.strips[output] = surface
         self.keepalive += [surface, layer]
@@ -224,8 +217,7 @@ class EdgeWarp:
         self.active = None
         to_edge = self.to_edge(direction)
         if self.dy * direction <= 0 or to_edge > 2 * abs(self.dy) + 2:
-            return  # left back inwards, or something covered the strip
-        # how far past the edge it went, measured into the target
+            return
         self.cross(output, target, direction, max(self.dy * direction - to_edge, 0))
 
     def to_edge(self, direction) -> float:
@@ -240,7 +232,6 @@ class EdgeWarp:
         self.warp(target, dst, x, y)
 
     def warp(self, output: str, logical: dict, x: float, y: float):
-        """Put the cursor at output-local logical (x, y)."""
         w, h = logical["width"], logical["height"]
         # a point exactly on the far edge lies outside the output and niri drops
         # the cursor somewhere else
@@ -261,13 +252,13 @@ class EdgeWarp:
 
     def loop(self, events_fd: int):
         wl_fd = self.display.get_fd()
-        pending = b""  # incomplete last line of the event stream
+        pending = b""
         dirty = True
         while True:
-            self.display.dispatch(block=False)  # anything already queued
+            self.display.dispatch(block=False)
             self.display.flush()
             if self.closed:
-                raise SystemExit("output disconnected")  # run.sh starts us again
+                raise SystemExit("output disconnected")
             ready, _, _ = select.select([wl_fd, events_fd], [], [], SETTLE if dirty else None)
             if not ready:  # stream went quiet after fullscreen-relevant events
                 self.update_fullscreen()

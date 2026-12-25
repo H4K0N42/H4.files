@@ -6,7 +6,6 @@
 }:
 {
   nixpkgs.config.allowUnfree = true;
-  # Stable path for polkit-kde-authentication-agent-1 (spawned from startup.kdl).
   environment.pathsToLink = [ "/libexec" ];
   environment.systemPackages =
     (with pkgs; [

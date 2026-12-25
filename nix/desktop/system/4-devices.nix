@@ -20,7 +20,7 @@
 
     maccel = {
       enable = true;
-      enableCli = true; # Optional: for parameter discovery
+      enableCli = true;
       parameters = {
         sensMultiplier = 0.6;
         inputDpi = 1600.0;
@@ -48,7 +48,6 @@
       [ "$missing" = 0 ] && break
       sleep 0.5
     done
-    # The devices register several interfaces one after the other.
     sleep 2
   '';
   services.udev.extraRules = ''

@@ -12,7 +12,6 @@ socks() {
   compgen -G "$XDG_RUNTIME_DIR/discord-ipc-[0-9]"
 }
 
-# Identity of the current sockets; changes when Discord recreates them.
 sock_sig() {
   local s
   for s in $(socks); do
@@ -52,13 +51,11 @@ start_opendeck
 
 while true; do
   sleep 2
-  # OpenDeck quit on its own (not by us): stop managing it.
   kill -0 "$deck_pid" 2>/dev/null || exit 0
 
   new=$(sock_sig)
   [[ -z $new || $new == "$sig" ]] && continue
 
-  # Discord (re)started; give it a moment to bring up its RPC server.
   sleep 3
   sig=$(sock_sig)
   flatpak kill me.amankhanna.opendeck

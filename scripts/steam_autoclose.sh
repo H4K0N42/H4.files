@@ -11,14 +11,12 @@
 
 set -uo pipefail
 
-# Events that can focus a game or hide the Steam window.
 events='
   if .WindowFocusChanged then "check"
   elif .WindowOpenedOrChanged.window.is_focused then "check"
   elif .WorkspaceActivated then "check"
   else empty end'
 
-# Prints the ids of the Steam windows to close, or nothing.
 targets='
   ($ws | map({key: (.id | tostring), value: .}) | from_entries) as $by_id
   | def workspace: $by_id[.workspace_id | tostring];

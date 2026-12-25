@@ -7,13 +7,12 @@ import time
 
 import rtmidi
 
-# Configuration
-MIDI_PORT_NAME = "Arduino Leonardo"  # substring of the rtmidi port name
-MIDI_CHANNEL = 0                     # MIDI channel (0-indexed)
-RECONNECT_INTERVAL = 2               # seconds between checks for a (re)plugged device
-FADER_MAX = 100                      # CC value the faders send at the top (not 127)
-WATCH_INTERVAL = 1                   # seconds between checks while a new stream settles
-IDLE_INTERVAL = 60                   # safety net: check anyway, in case an event was missed
+MIDI_PORT_NAME = "Arduino Leonardo"
+MIDI_CHANNEL = 0
+RECONNECT_INTERVAL = 2
+FADER_MAX = 100
+WATCH_INTERVAL = 1
+IDLE_INTERVAL = 60
 # a new stream keeps getting its restored level for this long, because some apps
 # (Discord) set their own stream volume shortly after the stream appears
 SETTLE_TIME = 5
@@ -47,8 +46,6 @@ log = logging.getLogger("midivol")
 
 
 def audio_streams() -> list[tuple[int, dict]] | None:
-    """All playback streams (and bluetooth inputs) as (node id, props), None if
-    the query failed."""
     try:
         dump = json.loads(subprocess.check_output(["pw-dump"], timeout=2))
     except (subprocess.SubprocessError, json.JSONDecodeError) as e:
@@ -64,7 +61,6 @@ def audio_streams() -> list[tuple[int, dict]] | None:
 
 
 def ancestors(pid: int) -> set[int]:
-    """pid and all its parent pids (browsers play audio from child processes)."""
     pids = set()
     while pid > 1 and pid not in pids:
         pids.add(pid)
@@ -90,7 +86,6 @@ def matches(props: dict, matchers: list[tuple[str, str]]) -> bool:
 
 
 def app_key(props: dict) -> str:
-    """What the focused fader remembers its level under."""
     return str(props.get("application.process.binary") or props.get("application.name") or "").lower()
 
 
@@ -100,7 +95,6 @@ def matching_streams(target) -> list[tuple[int, dict]]:
         window = focused_window()
         if not window:
             return []
-        # apps with their own fader stay out of reach of the focused fader
         dedicated = [m for m in FADERS.values() if isinstance(m, list)]
         app_id = (window.get("app_id") or "").lower()
         ids = []
@@ -117,7 +111,6 @@ def matching_streams(target) -> list[tuple[int, dict]]:
 
 
 def fader_to_db(value: int) -> float | None:
-    """MIDI value 0..FADER_MAX -> level in dB, None for mute."""
     if value <= 0:
         return None
     f = min(value / FADER_MAX, 1)
@@ -158,9 +151,6 @@ def apply(cc: int, value: int):
 
 
 class FaderState:
-    """Last known value per CC, and per app for the focused fader, persisted
-    across restarts."""
-
     def __init__(self):
         self.lock = threading.Lock()
         try:
@@ -176,7 +166,6 @@ class FaderState:
             return dict(self.values), dict(self.apps)
 
     def remember_apps(self, apps: dict[str, int]):
-        """Saved with the next update()."""
         with self.lock:
             self.apps.update(apps)
 
@@ -194,12 +183,10 @@ class FaderState:
 state = FaderState()
 
 
-# set whenever a stream may have appeared
 stream_event = threading.Event()
 
 
 def watch_events():
-    """Wake watch_streams() when the audio server announces a new stream."""
     while True:
         try:
             # LC_ALL=C: pactl translates its event names
@@ -207,19 +194,15 @@ def watch_events():
                                     env={**os.environ, "LC_ALL": "C"})
             stream_event.set()  # something may have appeared before we subscribed
             for line in proc.stdout:
-                # bluetooth inputs show up as sources
                 if "'new' on sink-input" in line or "'new' on source " in line:
                     stream_event.set()
             proc.wait()
         except OSError:
             log.exception("pactl subscribe failed")
-        time.sleep(RECONNECT_INTERVAL)  # audio server restarting
+        time.sleep(RECONNECT_INTERVAL)
 
 
 def watch_streams():
-    """Give streams that show up later (app restarted, new tab playing, ...) the
-    level of their fader, or the level the focused fader last gave that app.
-    The first pass also restores everything at startup."""
     first_seen: dict[int, float] | None = None
     while True:
         stream_event.clear()
@@ -260,10 +243,6 @@ def watch_streams():
 
 
 class Coalescer:
-    """Keeps only the newest value per CC and applies it in a worker thread,
-    so a fast fader never blocks the MIDI callback and the final position is
-    never dropped."""
-
     def __init__(self):
         self.pending: dict[int, int] = {}
         self.cond = threading.Condition()
@@ -310,7 +289,7 @@ def find_port(midi_in: rtmidi.MidiIn) -> tuple[int, str] | None:
 def main():
     midi_in = rtmidi.MidiIn()
     midi_in.set_callback(midi_callback)
-    connected = None  # port name while open
+    connected = None
     threading.Thread(target=watch_events, daemon=True).start()
     threading.Thread(target=watch_streams, daemon=True).start()
 

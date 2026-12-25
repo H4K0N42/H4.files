@@ -163,7 +163,6 @@ window-rule {
 }
 
 recent-windows {
-    // Show the switcher instantly (default: 150).
     open-delay-ms 0
 
     highlight {
@@ -278,7 +277,6 @@ animations {
         spring damping-ratio=1.2 stiffness=1000 epsilon=0.0001
     }
 
-    // Close the Alt-Tab switcher instantly, without a fade-out.
     recent-windows-close {
         off
     }
