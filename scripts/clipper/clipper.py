@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
 
 import audio
 import library
+import sounds
 import style
 from controls import ClipList, ElidedLabel, FolderPicker, FoundClips, RecentFolders, SelectionBar, Toast, TrackButtons, button
 from corrections import Corrections
@@ -38,6 +39,8 @@ from widgets import Timeline, TimelineScroll, Transcript, clock, to_lines
 CLIPS = Path.home() / "Videos/Clips"
 QUEUE = Path(os.environ.get("CLIPPER_QUEUE") or Path.home() / "Videos/Clips_Queue")
 VISIBLE_SECONDS = 30
+ENDING_SECONDS = 20
+CLIPS_AHEAD = 10
 CONTEXT_SECONDS = 5
 TAIL_SECONDS = 1.5
 FOUND_CLIPS = 5
@@ -57,6 +60,7 @@ class Passage:
     words: list
     cuts: list = field(default_factory=list)
     zones: list = field(default_factory=list)
+    same: list = field(default_factory=list)
 
     @property
     def length(self):
@@ -219,8 +223,9 @@ class Window(QWidget):
         self.seen = set()
         self.waiting = {}
         self.loading = False
-        self.transcribing = set()
-        self.rerun = {}
+        self.measuring = False
+        self.unwritten = {}
+        self.writing = None
         self.passage = None
         self.sound = None
         self.render_id = 0
@@ -283,6 +288,7 @@ class Window(QWidget):
         box.addWidget(heading)
         self.clip_list = ClipList()
         self.clip_list.currentRowChanged.connect(self._switch)
+        self.clip_list.itemClicked.connect(self._play_ending)
         box.addWidget(self.clip_list, 1)
         self.status = QLabel(objectName="hint", wordWrap=True)
         self.status.setContentsMargins(12, 0, 0, 0)
@@ -499,7 +505,9 @@ class Window(QWidget):
 
         def done(found, _):
             if text == self.name.text():
-                self.found.show_paths(found or [])
+                same = self.passage.same if self.passage else []
+                paths = [*same, *(path for path in found or [] if path not in same)]
+                self.found.show_paths(paths[:FOUND_CLIPS], same)
 
         self.jobs.run(lambda: library.search(text, FOUND_CLIPS), done)
 
@@ -530,22 +538,47 @@ class Window(QWidget):
 
     def _scan(self):
         if QUEUE.is_dir():
-            fresh = [path for path in QUEUE.glob("*.mp4") if path not in self.seen]
-            self.seen.update(fresh)
-            self.waiting.update({path: audio.time_span(path) for path in fresh})
-        if not self.loading and self.waiting:
-            path = audio.next_to_load(self.waiting)
+            present = set(QUEUE.glob("*.mp4"))
+            self.waiting = {path: span for path, span in self.waiting.items() if path in present}
+            if not self.measuring and (fresh := present - self.seen):
+                self.seen.update(fresh)
+                self.measuring = True
+                self.jobs.run(lambda: audio.time_spans(fresh), self._measured)
+        if self.loading or self.measuring:
+            return
+        path = audio.next_to_load(self.waiting) if self.waiting else None
+        if path and self._wanted(*self.waiting[path]):
             del self.waiting[path]
             self.loading = True
+            sessions = list(self.sessions)
+            self.jobs.run(lambda: self._load(path, sessions), lambda r, e: self._loaded(path, r, e))
             self._show_status()
             self._show_empty()
-            self.jobs.run(lambda: (audio.decode(path), audio.end_time(path)), lambda r, e: self._loaded(path, r, e))
-        elif not self.loading and not self.sessions:
+        elif not self.sessions:
             self._show_empty()
 
+    def _measured(self, spans, _):
+        self.measuring = False
+        self.waiting.update(spans or {})
+        self._scan()
+        self._show_status()
+
+    def _wanted(self, start, end):
+        """New clips are always loaded, older ones only a few at a time."""
+        if not self.session or end > self.session.start or any(s.covers(start) for s in self.sessions):
+            return True
+        return len(self.sessions) - self.sessions.index(self.session) <= CLIPS_AHEAD
+
     def _show_empty(self):
-        self.empty_title.setText("Clip wird geladen …" if self.loading else "Alles fertig")
-        self.empty_hint.setText("" if self.loading else "Mit Strg+F8 kommt der nächste Clip hierher.")
+        busy = self.loading or self.measuring
+        self.empty_title.setText("Clip wird geladen …" if busy else "Alles fertig")
+        self.empty_hint.setText("" if busy else "Mit Strg+F8 kommt der nächste Clip hierher.")
+
+    @staticmethod
+    def _load(path, sessions):
+        tracks, end = audio.decode(path), audio.end_time(path)
+        session = next((s for s in sessions if s.overlaps(tracks, end)), None)
+        return (session, session.extended(path, tracks, end)) if session else (audio.Session(path, tracks, end), None)
 
     def _loaded(self, path, result, error):
         self.loading = False
@@ -553,13 +586,17 @@ class Window(QWidget):
             self._show_status()
             QMessageBox.warning(self, "Clipper", f"{path.name} lässt sich nicht öffnen und bleibt liegen.")
             return
-        tracks, end = result
-        session = next((s for s in self.sessions if s.overlaps(tracks, end)), None)
+        session, extended = result
         since = 0.0
-        if session:
-            since = session.append(path, tracks, end)
+        if extended and session not in self.sessions:
+            # The clip it belongs to was closed in the meantime.
+            self.seen.discard(path)
+            self._scan()
+            return
+        if extended:
+            since = session.duration
+            vars(session).update(extended)
         else:
-            session = audio.Session(path, tracks, end)
             session.history = History(session)
             session.saved = 0
             self._add_session(session)
@@ -595,6 +632,11 @@ class Window(QWidget):
 
     def _next_clip(self, step=1):
         self.clip_list.setCurrentRow((self.clip_list.currentRow() + step) % self.clip_list.count())
+        self._play_ending()
+
+    def _play_ending(self):
+        if self.session and self.position is None and not self.session.passages:
+            self._play_from(max(0, self.session.duration - ENDING_SECONDS))
 
     def _show_session(self):
         end = self.session.duration
@@ -609,7 +651,8 @@ class Window(QWidget):
 
     def _show_status(self):
         self.next_clip_button.setVisible(len(self.sessions) > 1)
-        self.status.setText("Weiterer Clip wird geladen …" if self.loading and self.sessions else "")
+        waiting = len(self.waiting) + self.loading
+        self.status.setText(f"{waiting} weitere in der Warteschlange" if waiting and self.sessions else "")
         for session in self.sessions:
             self._describe(session)
 
@@ -635,21 +678,28 @@ class Window(QWidget):
             end = self.session.duration
             self.timeline.set_view(0 if everything else end - VISIBLE_SECONDS, end)
 
+    @property
+    def transcribing(self):
+        return {*self.unwritten, *([self.writing] if self.writing else [])}
+
     def _transcribe(self, session, track, since=0.0):
         job = (session, track)
-        if job in self.transcribing:
-            # The clip grew meanwhile, so its new end still needs a run.
-            self.rerun[job] = min(since, self.rerun.get(job, since))
+        self.unwritten[job] = min(since, self.unwritten.get(job, since))
+        self._write_next()
+
+    def _write_next(self):
+        """One at a time, since each run loads its own copy of the model into VRAM."""
+        if self.writing or not self.unwritten:
             return
-        self.transcribing.add(job)
-        self._show_status()
+        job = min(self.unwritten, key=lambda job: (job[0] is not self.session, self.sessions.index(job[0])))
+        session, track = self.writing = job
+        since = self.unwritten.pop(job)
 
         def done(words, error):
-            self.transcribing.discard(job)
+            self.writing = None
             if not error:
                 session.words[track] = words
-            if job in self.rerun:
-                self._transcribe(session, track, self.rerun.pop(job))
+            self._write_next()
             if session is self.session:
                 self.transcript.show_session(session)
                 if self.active and any(track in tracks for _, _, tracks in self.active.zones):
@@ -661,6 +711,7 @@ class Window(QWidget):
                 self.status.setText(f"Transkription fehlgeschlagen: {error}")
 
         self.jobs.run(lambda: session.transcribe(track, since), done)
+        self._show_status()
 
     def _enable(self, enabled):
         if enabled and self.session.passages:
@@ -706,6 +757,19 @@ class Window(QWidget):
         self.session.passages = [passage]
         self._show_passages()
         self._listen(passage)
+        self._find_same(passage)
+
+    def _find_same(self, passage):
+        sound = self.session.mix(passage.start, passage.end, passage.tracks)
+
+        def done(found, _):
+            passage.same.extend(found or [])
+            if self.active is passage and self.pages.currentIndex() == 0:
+                self._show_matches(passage)
+            elif self.passage is passage and self.pages.currentIndex() == 1:
+                self._search()
+
+        self.jobs.run(lambda: sounds.same(sound), done)
 
     def _remove_passage(self):
         self.session.history.remember()
@@ -733,15 +797,20 @@ class Window(QWidget):
         self.selection.show_passage(title, f"{passage.length:.1f} s".replace(".", ","))
         self.wanted = title
         if title == self.matches[0]:
-            self.selection.show_matches(self.matches[1])
+            self._show_matches(passage)
             return
 
         def done(found, _):
             if self.wanted == title:
                 self.matches = (title, found or [])
-                self.selection.show_matches(self.matches[1])
+                self._show_matches(passage)
 
         self.jobs.run(lambda: library.similar(title.split()), done)
+
+    def _show_matches(self, passage):
+        named = self.matches[1] if self.matches[0] == self.wanted else []
+        same = [(None, path) for path in passage.same]
+        self.selection.show_matches([*same, *(match for match in named if match[1] not in passage.same)][:3])
 
     def _play_file(self, path):
         try:
@@ -1197,18 +1266,22 @@ class Window(QWidget):
         self._untrash(trashed)
         self._add_session(session)
         self.clip_list.setCurrentRow(self.sessions.index(session))
+        self.unwritten.update(session.unwritten)
+        self._write_next()
         self._show_status()
 
     def _close_session(self):
         self.player.stop()
         i = self.sessions.index(self.session)
-        self.sessions.pop(i)
-        self.seen.difference_update(path for path, _ in self.session.clips)
+        session = self.sessions.pop(i)
+        session.unwritten = {job: self.unwritten.pop(job) for job in list(self.unwritten) if job[0] is session}
+        self.seen.difference_update(path for path, _ in session.clips)
         self.clip_list.blockSignals(True)
         self.clip_list.takeItem(i)
         self.clip_list.blockSignals(False)
         self._switch(self.clip_list.currentRow())
         self._show_empty()
+        self._play_ending()
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

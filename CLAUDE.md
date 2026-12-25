@@ -152,7 +152,10 @@ The queue must stay outside the soundboard folder, which is backed up to the NAS
 `audio.py` follow the `-a` order in `gsr_wrapper.sh`; `decode` lines the tracks up, since the recorder starts them
 up to 0.2 s apart (without that, subtracting a track from "Alles" would not cancel it). The user's own words in "Alles" are told apart by comparing the levels of microphone and Discord (`own_words`). A passage
 can use other tracks in parts of it (`Passage.zones`). Videos the user keeps go to `~/Videos/Clips` with the suffix
-`_behalten`, so they are not queued again. `transcribe-cpp.nix` in `autoclip` is shared by both.
+`_behalten`, so they are not queued again. The queue can hold hundreds of clips: only `CLIPS_AHEAD`
+of them are loaded beyond the current one, and their tracks live in nameless files in `/var/tmp`, not in memory.
+`sounds.py` finds soundboard clips cut from the same recording
+by comparing the waveforms; the decoded soundboard is cached in `~/.cache/clipper`. `transcribe-cpp.nix` in `autoclip` is shared by both.
 
 `downloads` sorts `~/Downloads` into `~/Downloads++` (`dl.py`) and runs a local content search over both
 (`search/`, launched from `startup.kdl`) with a Vicinae extension (`vicinae/`). The extension, the

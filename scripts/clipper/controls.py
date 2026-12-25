@@ -444,7 +444,7 @@ class FoundClips(QWidget):
             self.rows.append((made, folder))
         self.show_paths([])
 
-    def show_paths(self, paths):
+    def show_paths(self, paths, same=()):
         self.paths = paths
         self.heading.setVisible(bool(paths))
         for i, (made, folder) in enumerate(self.rows):
@@ -453,7 +453,7 @@ class FoundClips(QWidget):
             if i < len(paths):
                 name = paths[i].stem
                 made.setText(name if len(name) <= 44 else name[:43] + "…")
-                folder.setText(folder_name(paths[i]))
+                folder.setText(folder_name(paths[i]) + ("  ·  gleicher Ton" if paths[i] in same else ""))
 
 
 class SelectionBar(QFrame):
@@ -501,10 +501,10 @@ class SelectionBar(QFrame):
         self.match_label.setVisible(bool(matches))
         for ratio, path in matches:
             name = path.stem if len(path.stem) <= 26 else path.stem[:25] + "…"
-            percent = f"{ratio:.0%}".replace("%", " %")
+            likeness = "gleicher Ton" if ratio is None else f"{ratio:.0%}".replace("%", " %")
             tip = f"{path.stem}\n{folder_name(path)}\nAnklicken zum Anhören"
             self.match_box.addWidget(
-                button(f"{name}  {percent}", lambda path=path: self.match_clicked.emit(path), "chip", tip)
+                button(f"{name}  {likeness}", lambda path=path: self.match_clicked.emit(path), "chip", tip)
             )
         self._fit()
 

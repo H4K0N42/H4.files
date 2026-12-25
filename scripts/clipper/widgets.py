@@ -8,7 +8,7 @@ from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, 
 from PySide6.QtWidgets import QScrollBar, QTextEdit, QWidget
 
 import style
-from audio import ENV_RATE, MICROPHONE, TRACK_NAMES, audible, heard, spans, without
+from audio import ENV_RATE, TRACK_NAMES, audible, heard, spans, without
 
 TRACK_COLORS = [QColor(c) for c in ("#c8c8cc", "#4ade9c", "#7d9bff", "#fbbf5c")]
 ACCENT = QColor(style.PRIMARY)
@@ -480,6 +480,7 @@ class Transcript(QTextEdit):
         spaced.setTabPositions([QTextOption.Tab(stop, QTextOption.TabType.LeftTab) for stop in stops])
         spaced.setLeftMargin(indent)
         spaced.setTextIndent(-indent)
+        cursor.beginEditBlock()
         cursor.setBlockFormat(spaced)
 
         def write(text, color, bold=False, font=None):
@@ -495,22 +496,21 @@ class Transcript(QTextEdit):
                 write(f"Geclippt um {clock(session, marks.pop(0)[1])}\n", CLIP_POINT, True)
 
         self.muted = session.muted_words(session.enabled)
+        sources = {track: session.sources(track) for track in heard(session.enabled)}
         for start, track, line in to_lines(session, session.enabled):
             write_marks(start)
             write(f"{clock(session, start)}\t", QColor(style.FAINT), font=self.time_font)
             if several:
                 write(f"{session.names[track]}\t", track_color(track), True)
-            own = session.own_words(track)
             for word in line:
-                color = QColor(style.TEXT)
-                if word in own:
-                    color = MUTED_VOICE if word in self.muted else track_color(MICROPHONE)
+                color = MUTED_VOICE if word in self.muted else track_color(sources[track][word])
                 self.starts.append(cursor.position())
                 write(word[0], color)
                 self.words.append((self.starts[-1], cursor.position(), word))
                 write(" ", QColor(style.TEXT))
             write("\n", QColor(style.TEXT))
         write_marks(math.inf)
+        cursor.endEditBlock()
         self.spoken = sorted((word[1], i) for i, (_, _, word) in enumerate(self.words))
         self.highlight()
         self.scrolled = False

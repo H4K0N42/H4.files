@@ -3,7 +3,7 @@ import re
 import subprocess
 import sys
 import tempfile
-import threading
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from pathlib import Path
 
@@ -13,7 +13,7 @@ RATE = 48000
 ENV_RATE = 100
 ENV_STEP = RATE // ENV_RATE
 TRACK_NAMES = ["Alles", "Spiel", "Discord", "Mikro"]
-DISCORD, MICROPHONE = 2, 3
+GAME, DISCORD, MICROPHONE = 1, 2, 3
 # Decoded tracks can exceed full scale, so they are stored quieter.
 HEADROOM = 0.5
 FULL_SCALE = 32768 * HEADROOM
@@ -21,8 +21,6 @@ KEPT = "_behalten"
 LOUDNESS = -16
 LIMIT_DB = -1.5
 LEAD = 0.06
-# Every worker loads its own copy of the model into VRAM.
-ONE_WORKER = threading.Lock()
 
 
 def ffmpeg(*args, data=None):
@@ -55,7 +53,15 @@ def decode(path):
     tracks = [np.pad(track, ((0, length - len(track)), (0, 0))) for track in tracks]
     if count == len(TRACK_NAMES):
         tracks[1:] = [delay(track, find_delay(tracks[0], track)) for track in tracks[1:]]
-    return tracks
+    return [on_disk(track) for track in tracks]
+
+
+def on_disk(track):
+    """A clip takes 140 MB, too much to keep many of them in memory. The nameless file goes away with the array."""
+    with tempfile.TemporaryFile(prefix="clipper-", dir="/var/tmp") as file:
+        track.tofile(file)
+        file.flush()
+        return np.memmap(file, track.dtype, "r", shape=track.shape)
 
 
 def find_delay(everything, track):
@@ -134,6 +140,11 @@ def time_span(path):
         duration = 0
     end = end_time(path)
     return end - duration, end
+
+
+def time_spans(paths):
+    with ThreadPoolExecutor(8) as pool:
+        return dict(zip(paths, pool.map(time_span, paths)))
 
 
 def next_to_load(spans):
@@ -219,26 +230,27 @@ class Session:
         self.names = TRACK_NAMES if len(tracks) == len(TRACK_NAMES) else [f"Spur {i + 1}" for i in range(len(tracks))]
         self.words = {}
         self.envelopes = [envelope(track) for track in tracks]
-        discord = 2 if self.names is TRACK_NAMES and self.envelopes[2].max() > 0.02 else 0
-        self.enabled = {discord}
+        call = self.names is TRACK_NAMES and self.envelopes[DISCORD].max() > 0.02
+        self.enabled = {DISCORD, MICROPHONE} if call else {0}
         self.passages = []
 
     @property
     def duration(self):
         return len(self.tracks[0]) / RATE
 
-    def overlaps(self, tracks, end):
-        begin = end - len(tracks[0]) / RATE
-        return len(tracks) == len(self.tracks) and self.start <= begin < self.start + self.duration
+    def covers(self, moment):
+        return self.start <= moment < self.start + self.duration
 
-    def append(self, path, tracks, end):
-        old_end = self.duration
+    def overlaps(self, tracks, end):
+        return len(tracks) == len(self.tracks) and self.covers(end - len(tracks[0]) / RATE)
+
+    def extended(self, path, tracks, end):
+        """The values that `vars(self)` needs to include another clip. Slow, so it changes nothing itself."""
         begin = self._align(tracks, round((end - self.start) * RATE) - len(tracks[0]))
         tail = len(self.tracks[0]) - begin
-        self.clips.append((path, (begin + len(tracks[0])) / RATE))
-        self.tracks = [np.concatenate([old, new[tail:]]) for old, new in zip(self.tracks, tracks)]
-        self.envelopes = [envelope(track) for track in self.tracks]
-        return old_end
+        clips = [*self.clips, (path, (begin + len(tracks[0])) / RATE)]
+        tracks = [on_disk(np.concatenate([old, new[tail:]])) for old, new in zip(self.tracks, tracks)]
+        return {"clips": clips, "tracks": tracks, "envelopes": [envelope(track) for track in tracks]}
 
     def _align(self, tracks, expected):
         # File names only have full seconds, so the shared audio decides the exact offset.
@@ -268,22 +280,15 @@ class Session:
         similarity = score[shift] / (np.linalg.norm(match) * np.linalg.norm(needle) + 1)
         return min(first + shift - position, len(self.tracks[0])) if similarity > 0.7 else expected
 
-    def own_words(self, track):
-        """What the user said themselves. In "Alles" the louder one of microphone and Discord tells."""
-        words = self.words.get(track, [])
-        if self.names is not TRACK_NAMES or track not in (0, MICROPHONE):
+    def own_words(self):
+        """What the user said themselves in "Alles". The louder one of microphone and Discord tells."""
+        words = self.words.get(0, [])
+        if self.names is not TRACK_NAMES:
             return set()
-        if track == MICROPHONE:
-            return set(words)
-
-        def level(track, word):
-            first, last = round(word[1] * ENV_RATE), round(word[2] * ENV_RATE)
-            part = self.envelopes[track][first : max(last, first + 8)]
-            return float(np.sqrt(np.square(part).mean())) if len(part) else 0.0
 
         own = []
         for word in words:
-            microphone, discord = level(MICROPHONE, word), level(DISCORD, word)
+            microphone, discord = self._level(MICROPHONE, word), self._level(DISCORD, word)
             # The model often starts a sentence too early, where nobody is audible yet.
             unclear = microphone < 0.01 and discord < 0.01 and self.envelopes[DISCORD].max() > 0.02
             own.append(None if unclear else microphone > max(0.01, discord))
@@ -296,8 +301,29 @@ class Session:
                 own[i] = own[i - 1]
         return {word for word, mine in zip(words, own) if mine}
 
+    def _level(self, track, word):
+        first, last = round(word[1] * ENV_RATE), round(word[2] * ENV_RATE)
+        part = self.envelopes[track][first : max(last, first + 8)]
+        return float(np.sqrt(np.square(part).mean())) if len(part) else 0.0
+
+    def sources(self, track):
+        """The track each word comes from. For "Alles" the levels of the others tell."""
+        words = self.words.get(track, [])
+        if self.names is not TRACK_NAMES or track:
+            return dict.fromkeys(words, track)
+        own, source, found = self.own_words(), 0, {}
+        for word in reversed(words):
+            game, discord = self._level(GAME, word), self._level(DISCORD, word)
+            # The game is hardly ever silent, so a voice in Discord counts even if it is quieter.
+            if discord > max(0.01, 0.3 * game):
+                source = DISCORD
+            elif game > 0.01:
+                source = GAME
+            found[word] = MICROPHONE if word in own else source
+        return found
+
     def muted_words(self, enabled):
-        return self.own_words(0) if -MICROPHONE in enabled else set()
+        return self.own_words() if -MICROPHONE in enabled else set()
 
     def mix(self, start, end, enabled, cuts=(), zones=()):
         if not cuts:
@@ -360,9 +386,8 @@ class Session:
                 cut = word[1] - 0.2
         data = self.mix(cut, self.duration, {track}).tobytes()
         speech = ffmpeg(*raw(), "-i", "-", *raw(16000, 1), "-", data=data).stdout
-        worker = [sys.executable, Path(__file__).with_name("transcribe.py")]
-        with ONE_WORKER:
-            output = subprocess.run(worker, input=speech, capture_output=True, check=True).stdout
+        worker = ["nice", sys.executable, Path(__file__).with_name("transcribe.py")]
+        output = subprocess.run(worker, input=speech, capture_output=True, check=True).stdout
         fresh = [(text, t0 + cut, t1 + cut) for text, t0, t1 in json.loads(output)]
         return [word for word in known if word[1] < cut] + fresh
 
