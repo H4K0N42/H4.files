@@ -26,6 +26,23 @@ let
     '';
   };
 
+  # Beeper's sandbox runs with bwrap --die-with-parent. niri's launching process
+  # exits right after spawning, which randomly killed Beeper on startup (about 1
+  # in 3). Not exec'ing keeps this shell around as its parent.
+  beeper-wrapped = pkgs.symlinkJoin {
+    name = "beeper-wrapped";
+    paths = [ pkgs.beeper ];
+    postBuild = ''
+      rm $out/bin/beeper
+      cat > $out/bin/beeper <<'EOF'
+      #!${pkgs.runtimeShell}
+      ${pkgs.beeper}/bin/beeper "$@"
+      exit $?
+      EOF
+      chmod +x $out/bin/beeper
+    '';
+  };
+
   # nixpkgs builds VLC without its native dav1d decoder, so AV1 falls back to
   # avcodec's libdav1d wrapper, which deadlocks in VLC 3 (black video).
   vlc-av1 = pkgs.vlc.overrideAttrs (old: {
@@ -228,7 +245,7 @@ in
       aseprite
       tidal-hifi
       xrandr
-      beeper
+      beeper-wrapped
       iftop
       iotop
       gotop
