@@ -122,6 +122,8 @@ class EdgeWarp:
             wl_output = registry.bind(name, WlOutput, 4)
             wl_output.dispatcher["name"] = lambda o, n: self.outputs.__setitem__(n, o)
         self.display.roundtrip()
+        if missing := {UPPER, LOWER} - self.outputs.keys():
+            raise SystemExit(f"output not connected: {', '.join(missing)}")
 
         self.pointer = self.seat.get_pointer()
         self.pointer.dispatcher["enter"] = self.on_enter
@@ -131,6 +133,7 @@ class EdgeWarp:
         self.relative.dispatcher["relative_motion"] = self.on_relative_motion
         self.cursor_shape = shape_manager.get_pointer(self.pointer)
 
+        self.closed = False  # niri dropped a strip (its output was disconnected)
         self.keepalive = []
         self.strips = {}  # output -> its strip's wl_surface
         self.no_input = self.compositor.create_region()  # empty: clicks pass through
@@ -175,7 +178,7 @@ class EdgeWarp:
             self.keepalive.append(buffer)
 
         layer.dispatcher["configure"] = configure
-        layer.dispatcher["closed"] = lambda l: os._exit(1)
+        layer.dispatcher["closed"] = lambda l: setattr(self, "closed", True)
         surface.commit()
         # (output it sits on, output it warps to, direction towards it)
         surface.user_data = (output, other, direction)
@@ -250,25 +253,43 @@ class EdgeWarp:
         self.display.flush()
 
     def run(self):
-        events = subprocess.Popen(["niri", "msg", "--json", "event-stream"], stdout=subprocess.PIPE, text=True)
+        events = subprocess.Popen(["niri", "msg", "--json", "event-stream"], stdout=subprocess.PIPE)
+        try:
+            self.loop(events.stdout.fileno())
+        finally:
+            events.terminate()
+
+    def loop(self, events_fd: int):
         wl_fd = self.display.get_fd()
+        pending = b""  # incomplete last line of the event stream
         dirty = True
         while True:
             self.display.dispatch(block=False)  # anything already queued
             self.display.flush()
-            ready, _, _ = select.select([wl_fd, events.stdout], [], [], SETTLE if dirty else None)
+            if self.closed:
+                raise SystemExit("output disconnected")  # run.sh starts us again
+            ready, _, _ = select.select([wl_fd, events_fd], [], [], SETTLE if dirty else None)
             if not ready:  # stream went quiet after fullscreen-relevant events
                 self.update_fullscreen()
                 dirty = False
                 continue
             if wl_fd in ready and self.display.dispatch(block=True) == -1:
                 break
-            if events.stdout in ready:
-                line = events.stdout.readline()
-                if not line:
+            if events_fd in ready:
+                # os.read, not readline: lines left in a file object's buffer
+                # would go unnoticed by select until the next event
+                data = os.read(events_fd, 65536)
+                if not data:
                     raise SystemExit("niri event stream closed")
-                dirty |= next(iter(json.loads(line)), None) in FULLSCREEN_EVENTS
+                *lines, pending = (pending + data).split(b"\n")
+                dirty |= any(next(iter(json.loads(line)), None) in FULLSCREEN_EVENTS for line in lines)
 
 
 if __name__ == "__main__":
-    EdgeWarp().run()
+    try:
+        EdgeWarp().run()
+    except SystemExit as e:
+        # skip the interpreter teardown: pywayland segfaults in its destructors
+        # once an output is gone
+        print(e, flush=True)
+        os._exit(1)

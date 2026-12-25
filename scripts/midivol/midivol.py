@@ -12,7 +12,8 @@ MIDI_PORT_NAME = "Arduino Leonardo"  # substring of the rtmidi port name
 MIDI_CHANNEL = 0                     # MIDI channel (0-indexed)
 RECONNECT_INTERVAL = 2               # seconds between checks for a (re)plugged device
 FADER_MAX = 100                      # CC value the faders send at the top (not 127)
-WATCH_INTERVAL = 1                   # seconds between checks for new streams
+WATCH_INTERVAL = 1                   # seconds between checks while a new stream settles
+IDLE_INTERVAL = 60                   # safety net: check anyway, in case an event was missed
 # a new stream keeps getting its restored level for this long, because some apps
 # (Discord) set their own stream volume shortly after the stream appears
 SETTLE_TIME = 5
@@ -45,13 +46,14 @@ logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("midivol")
 
 
-def audio_streams() -> list[tuple[int, dict]]:
-    """All playback streams (and bluetooth inputs) as (node id, props)."""
+def audio_streams() -> list[tuple[int, dict]] | None:
+    """All playback streams (and bluetooth inputs) as (node id, props), None if
+    the query failed."""
     try:
         dump = json.loads(subprocess.check_output(["pw-dump"], timeout=2))
     except (subprocess.SubprocessError, json.JSONDecodeError) as e:
         log.warning(f"pw-dump failed: {e}")
-        return []
+        return None
     streams = []
     for obj in dump:
         props = (obj.get("info") or {}).get("props") or {}
@@ -93,7 +95,7 @@ def app_key(props: dict) -> str:
 
 
 def matching_streams(target) -> list[tuple[int, dict]]:
-    streams = audio_streams()
+    streams = audio_streams() or []
     if target == FOCUSED:
         window = focused_window()
         if not window:
@@ -192,13 +194,40 @@ class FaderState:
 state = FaderState()
 
 
+# set whenever a stream may have appeared
+stream_event = threading.Event()
+
+
+def watch_events():
+    """Wake watch_streams() when the audio server announces a new stream."""
+    while True:
+        try:
+            # LC_ALL=C: pactl translates its event names
+            proc = subprocess.Popen(["pactl", "subscribe"], stdout=subprocess.PIPE, text=True,
+                                    env={**os.environ, "LC_ALL": "C"})
+            stream_event.set()  # something may have appeared before we subscribed
+            for line in proc.stdout:
+                # bluetooth inputs show up as sources
+                if "'new' on sink-input" in line or "'new' on source " in line:
+                    stream_event.set()
+            proc.wait()
+        except OSError:
+            log.exception("pactl subscribe failed")
+        time.sleep(RECONNECT_INTERVAL)  # audio server restarting
+
+
 def watch_streams():
     """Give streams that show up later (app restarted, new tab playing, ...) the
     level of their fader, or the level the focused fader last gave that app.
     The first pass also restores everything at startup."""
     first_seen: dict[int, float] | None = None
     while True:
+        stream_event.clear()
         streams = audio_streams()
+        if streams is None:  # keep first_seen, or every stream would count as new
+            time.sleep(WATCH_INTERVAL)
+            stream_event.set()
+            continue
         values, apps = state.get()
         now = time.monotonic()
         if first_seen is None:
@@ -223,7 +252,11 @@ def watch_streams():
                 if new:
                     log.info(f"{source}: restored value {value} on new stream {node_id}")
         first_seen = {node_id: first_seen[node_id] for node_id, _ in streams}
-        time.sleep(WATCH_INTERVAL)
+        settling = any(now - seen <= SETTLE_TIME for seen in first_seen.values())
+        if settling:
+            time.sleep(WATCH_INTERVAL)
+        else:
+            stream_event.wait(IDLE_INTERVAL)
 
 
 class Coalescer:
@@ -278,6 +311,7 @@ def main():
     midi_in = rtmidi.MidiIn()
     midi_in.set_callback(midi_callback)
     connected = None  # port name while open
+    threading.Thread(target=watch_events, daemon=True).start()
     threading.Thread(target=watch_streams, daemon=True).start()
 
     log.info(f"Waiting for MIDI port '{MIDI_PORT_NAME}'...")
