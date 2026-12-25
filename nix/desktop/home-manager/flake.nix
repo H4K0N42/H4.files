@@ -48,6 +48,7 @@
         modules = [
           vicinae.homeManagerModules.default
           ./home.nix
+          ./downloads.nix
         ];
         extraSpecialArgs = {
           inherit unstable inputs;

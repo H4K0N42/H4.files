@@ -1,0 +1,22 @@
+{
+  "categories": {
+    "Images": [".jpg", ".jpeg", ".png", ".gif", ".bmp", ".svg", ".webp", ".tiff", ".tif", ".heic", ".ico"],
+    "Videos": [".mp4", ".mkv", ".webm", ".mov", ".avi", ".flv", ".wmv", ".m4v"],
+    "Music": [".mp3", ".wav", ".flac", ".ogg", ".m4a", ".aac", ".mid", ".midi"],
+    "Documents": [".pdf", ".doc", ".docx", ".odt", ".txt", ".pages", ".xls", ".xlsx", ".csv", ".ppt", ".pptx", ".epub", ".rtf", ".md"],
+    "Archives": [".zip", ".rar", ".7z", ".tar", ".gz", ".bz2", ".xz", ".tgz", ".tbz2"],
+    "Programs": [".appimage", ".deb", ".rpm", ".exe", ".msi", ".apk", ".jar", ".flatpak", ".flatpakref", ".xpi", ".aseprite-extension"],
+    "Code": [".py", ".js", ".ts", ".json", ".yaml", ".yml", ".xml", ".html", ".css", ".sh", ".lua", ".nix", ".toml", ".conf", ".rules", ".ics"],
+    "Projects": [".mscz", ".musicxml", ".rpp", ".excalidraw", ".molgpreset", ".skill", ".note"]
+  },
+  "fallback_category": "Others",
+  "folder_bucket": "Directories",
+  "incomplete_suffixes": [".part", ".crdownload", ".download", ".tmp"],
+  "trash_category": "Trash",
+  "trash_extensions": [".sparkprofile"],
+  "trash_name_keywords": [
+    "test", "tests", "testing", "temp", "tmp", "asd", "asdf", "asdfgh",
+    "qwer", "qwerty", "untitled", "unbenannt", "sample", "dummy",
+    "sandbox", "scratch", "foo", "bar", "sdf", "xyz"
+  ]
+}

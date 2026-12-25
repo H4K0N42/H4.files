@@ -263,6 +263,7 @@ binds {
     // Super+V { spawn "noctalia-shell" "ipc" "call" "launcher" "clipboard"; }
     Super+Space { spawn "vicinae" "vicinae://toggle"; }
     Super+V { spawn "vicinae" "vicinae://launch/clipboard/history"; }
+    Super+A repeat=false { spawn "vicinae" "vicinae://launch/@hagen/download-search/search"; }
 
     Super+L { spawn-sh "niri msg action do-screen-transition && noctalia-shell ipc call lockScreen lock";}
 

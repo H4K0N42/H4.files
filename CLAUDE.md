@@ -130,6 +130,12 @@ moves it across) are launched from `config/niri/startup.kdl`, as is `soundboard/
 shell script, not Python, that builds PipeWire null-sink/loopback routing via `pactl`).
 `scripts/external/niri_tweaks` is a git submodule (upstream `heyoeyo/niri_tweaks`).
 
+`downloads` sorts `~/Downloads` into `~/Downloads++` (`dl.py`) and runs a local content search over both
+(`search/`, launched from `startup.kdl`) with a Vicinae extension (`vicinae/`). The extension, the
+models and the `dl` command are declared in `nix/desktop/home-manager/downloads.nix`. The
+repo is public: index, models, logs and thumbnails belong in `~/.local/share/download-search` and
+`~/.cache/download-search`, never here.
+
 Two scripts are exceptions to the store-copy rule, because `startup.kdl` runs them straight from
 `~/H4.files/scripts/`; edits apply on next launch without a rebuild: `external/niri_tweaks/niri_tilemod.py`
 and `steam_autoclose.sh` (closes the Steam window on a hidden workspace while a game is focused, since
