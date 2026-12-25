@@ -1,6 +1,6 @@
 
 spawn-sh-at-startup "noctalia-shell -d"
-spawn-sh-at-startup "com.artemis_rgb.Artemis --minimized"
+spawn-sh-at-startup "bash /home/hagen/.local/opt/artemis/start.sh --minimized"
 spawn-sh-at-startup "bash /home/hagen/scripts/midivol/run.sh"
 spawn-sh-at-startup "bash /home/hagen/scripts/edgewarp/run.sh"
 spawn-sh-at-startup "cd /home/hagen/docker/webping/ && docker compose up -d"
