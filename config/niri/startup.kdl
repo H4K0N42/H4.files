@@ -13,6 +13,7 @@ spawn-sh-at-startup "sleep 3; com.github.wwmm.easyeffects -w"
 spawn-sh-at-startup "sleep 3; bluetoothctl connect 2C:BE:EB:4A:22:1A"
 spawn-sh-at-startup "sleep 5; /run/current-system/sw/libexec/polkit-kde-authentication-agent-1"
 spawn-sh-at-startup "sleep 5; bash /home/hagen/scripts/soundboard/run.sh"
+spawn-sh-at-startup "bash /home/hagen/scripts/autoclip/run.sh"
 spawn-sh-at-startup "bash /home/hagen/scripts/discord_opendeck.sh"
 spawn-sh-at-startup "bash /home/hagen/H4.files/scripts/steam_autoclose.sh"
 

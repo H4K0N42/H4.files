@@ -130,6 +130,13 @@ moves it across) are launched from `config/niri/startup.kdl`, as is `soundboard/
 shell script, not Python, that builds PipeWire null-sink/loopback routing via `pactl`).
 `scripts/external/niri_tweaks` is a git submodule (upstream `heyoeyo/niri_tweaks`).
 
+`autoclip` (`autoclip/run.sh`, launched from `startup.kdl`; `--dry-run` only prints) transcribes the mic
+(`easyeffects_source`) and Discord (`WEBRTC VoiceEngine`) and plays a clip through
+`soundboard/soundboard.sh` when a phrase from its `clips.json` is said. It uses the speech models T3 Code
+downloads to `~/.t3/userdata/speech/models`, and writes transcripts to `~/.local/state/autoclip` (never
+deleted automatically). It reads `clips.json` from the repo, not the store copy, so edits there apply
+immediately without a rebuild.
+
 `downloads` sorts `~/Downloads` into `~/Downloads++` (`dl.py`) and runs a local content search over both
 (`search/`, launched from `startup.kdl`) with a Vicinae extension (`vicinae/`). The extension, the
 models and the `dl` command are declared in `nix/desktop/home-manager/downloads.nix`. The
