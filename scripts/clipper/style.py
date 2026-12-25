@@ -27,6 +27,8 @@ QFrame#passage {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radi
 QFrame#passage:hover {{ background: {RAISED}; }}
 QFrame#passage[active="true"] {{ background: {RAISED}; border: 1px solid {PRIMARY}; }}
 
+QFrame#toast {{ background: {RAISED}; border: 1px solid {INPUT}; border-radius: 12px; }}
+
 QLabel#title {{ font-size: 18px; font-weight: 600; }}
 QLabel#section {{ color: {MUTED}; font-size: 13px; font-weight: 500; }}
 QLabel#hint {{ color: {MUTED}; font-size: 13px; }}
@@ -44,6 +46,9 @@ QPushButton#main:disabled {{ background: {RAISED}; border-color: {BORDER}; color
 QPushButton#quiet {{ background: transparent; border-color: transparent; color: {MUTED}; padding: 0 10px; }}
 QPushButton#quiet:hover {{ background: {RAISED}; color: {TEXT}; }}
 QPushButton#quiet:disabled {{ color: #3d3d42; }}
+QPushButton#danger {{ background: #2a1517; border-color: #5c2529; color: {ERROR}; }}
+QPushButton#danger:hover {{ background: #3b1a1d; border-color: #7f3036; }}
+QPushButton#danger:disabled {{ background: {SURFACE}; border-color: {BORDER}; color: {FAINT}; }}
 QPushButton#small {{
   background: transparent; border-color: transparent; color: {MUTED};
   padding: 0 8px; min-height: 26px; border-radius: 6px; font-size: 13px;

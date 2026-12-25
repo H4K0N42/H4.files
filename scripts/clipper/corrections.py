@@ -15,6 +15,10 @@ def similarity(heard, meant):
     return SequenceMatcher(None, "".join(heard), "".join(meant), False).ratio()
 
 
+def sounds_like_any(word, heard):
+    return any(similarity((other,), (word,)) >= MIN_SIMILARITY for other in heard)
+
+
 def spans(words):
     return [words[i : i + size] for size in range(1, MAX_WORDS + 1) for i in range(len(words) - size + 1)]
 
@@ -54,14 +58,16 @@ class Corrections:
                 i += 1
         return " ".join(result), used
 
-    def learn(self, words, name):
-        """Compare what was heard with the saved name. Added or removed words say nothing about mishearing."""
+    def learn(self, words, name, people=frozenset()):
+        """Compare what was heard with the saved name. Added or removed words say nothing about mishearing,
+        and neither do the speakers that get noted between the words."""
         final = library.spoken_name([name]).split()
         for kind, a, b, c, d in SequenceMatcher(None, words, final, False).get_opcodes():
-            heard, meant = tuple(words[a:b]), tuple(final[c:d])
+            heard = tuple(words[a:b])
+            meant = tuple(w for w in final[c:d] if w not in people or sounds_like_any(w, heard))
             if kind == "equal":
                 self._reject(heard)
-            elif kind == "replace":
+            elif kind == "replace" and meant:
                 pairs = pair_up(heard, meant)
                 self._reject(heard, keep=dict(pairs))
                 for pair in pairs:

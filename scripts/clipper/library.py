@@ -3,6 +3,7 @@ import os
 import re
 import tempfile
 import unicodedata
+from difflib import SequenceMatcher
 from pathlib import Path
 
 import audio
@@ -12,11 +13,17 @@ INBOX = ROOT / "0cue"
 TRIGGERS = Path.home() / "H4.files/scripts/autoclip/clips.json"
 HIDDEN = {"0cue", "0not_active"}
 MAX_NAME_BYTES = 200
+SOUNDS = {".mp3", ".wav", ".m4a", ".ogg", ".opus", ".flac"}
+MIN_SIMILARITY = 0.6
 
 
 def subfolders(folder):
     folders = [p for p in folder.iterdir() if p.is_dir() and not p.name.startswith(".") and p.name not in HIDDEN]
-    return sorted(folders, key=lambda p: p.name.lower())
+    return sorted(folders, key=lambda p: (-count_sounds(p), p.name.lower()))
+
+
+def count_sounds(folder):
+    return sum(Path(name).suffix.lower() in SOUNDS for _, _, names in os.walk(folder) for name in names)
 
 
 def new_folder(parent, name):
@@ -37,6 +44,28 @@ def new_folder(parent, name):
 def spoken_name(words):
     text = unicodedata.normalize("NFC", " ".join(words)).lower()
     return " ".join(re.findall(r"[^\W_]+(?:['’-][^\W_]+)*", text))
+
+
+def people():
+    return {"hagen", *(p.name.lower() for p in (ROOT / "freunde").rglob("*") if p.is_dir())}
+
+
+def similar(words, limit=3):
+    """The clips whose names come closest to the words, ignoring speakers that only the file name mentions."""
+    if not words:
+        return []
+    speakers = people() - set(words)
+    matcher = SequenceMatcher(None, autojunk=False)
+    matcher.set_seq2(" ".join(words))
+    found = []
+    for path in ROOT.rglob("*"):
+        if path.suffix.lower() not in SOUNDS:
+            continue
+        matcher.set_seq1(" ".join(w for w in spoken_name([path.stem]).split() if w not in speakers))
+        if matcher.real_quick_ratio() >= MIN_SIMILARITY and matcher.quick_ratio() >= MIN_SIMILARITY:
+            if (ratio := matcher.ratio()) >= MIN_SIMILARITY:
+                found.append((ratio, path))
+    return sorted(found, key=lambda match: -match[0])[:limit]
 
 
 def file_name(name):

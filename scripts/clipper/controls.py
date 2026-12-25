@@ -1,4 +1,4 @@
-from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QPoint, QRect, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QFrame,
@@ -153,6 +153,8 @@ class TrackButtons(QWidget):
         self.box.setContentsMargins(0, 2, 0, AXIS + 2)
         self.buttons = []
         self.names = []
+        self.enabled = set()
+        self.soloed = None
 
     def show_tracks(self, session, enabled):
         if self.names != session.names:
@@ -170,24 +172,56 @@ class TrackButtons(QWidget):
                     f"QPushButton:hover {{ background: {style.RAISED}; }}"
                     f"QPushButton:checked {{ background: {style.RAISED}; border-color: {style.INPUT};"
                     f" color: {track_color(i).name()}; }}"
+                    f'QPushButton[minus="true"] {{ background: #2a1517; border-color: #5c2529; color: {style.ERROR}; }}'
                 )
-                made.clicked.connect(lambda checked, i=i: self._toggle(i, checked))
+                made.clicked.connect(lambda _, i=i: self._toggle(i))
                 self.box.addWidget(made)
                 self.buttons.append(made)
+        self.enabled = set(enabled)
         for i, made in enumerate(self.buttons):
-            made.setChecked(i in enabled)
             silent = session.envelopes[i].max() < 0.003
-            made.setToolTip("Auf dieser Spur ist nichts zu hören" if silent else "Spur an- oder ausschalten")
-            made.setText(f"{session.names[i]} (still)" if silent else session.names[i])
-
-    def _toggle(self, track, checked):
-        enabled = {i for i, made in enumerate(self.buttons) if made.isChecked()}
-        # "Alles" already contains the other tracks, so both together would double them.
-        if checked and self.names == audio.TRACK_NAMES:
-            enabled = {0} if track == 0 else enabled - {0}
-        for i, made in enumerate(self.buttons):
+            minus = i > 0 and -i in enabled
             made.setChecked(i in enabled)
-        self.changed.emit(enabled)
+            made.setProperty("minus", minus)
+            made.style().unpolish(made)
+            made.style().polish(made)
+            name = session.names[i]
+            if minus:
+                made.setText(f"ohne {name}")
+                made.setToolTip(f"{name} wird aus „Alles“ herausgerechnet")
+            else:
+                made.setText(f"{name} (still)" if silent else name)
+                made.setToolTip("Auf dieser Spur ist nichts zu hören" if silent else self._hint(i, name))
+
+    def _hint(self, i, name):
+        if self.names != audio.TRACK_NAMES or i == 0:
+            return "Spur an- oder ausschalten"
+        if self._subtracting():
+            return f"{name} auch aus „Alles“ herausrechnen"
+        if 0 in self.enabled or (self.enabled == {i} and self.soloed == i):
+            clicks = "Zweimal" if 0 in self.enabled else "Nochmal"
+            return f"{clicks} klicken: „Alles“ ohne {name}"
+        return "Spur an- oder ausschalten"
+
+    def _subtracting(self):
+        return any(track < 0 for track in self.enabled)
+
+    def _toggle(self, i):
+        soloed, self.soloed = self.soloed, None
+        if self.names != audio.TRACK_NAMES:
+            chosen = self.enabled ^ {i}
+        elif i == 0:
+            chosen = set() if self.enabled == {0} else {0}
+        elif self._subtracting():
+            chosen = self.enabled ^ {-i}
+        elif 0 in self.enabled:
+            # "Alles" already contains the other tracks, so both together would double them.
+            chosen, self.soloed = {i}, i
+        elif self.enabled == {i} and soloed == i:
+            chosen = {0, -i}
+        else:
+            chosen = self.enabled ^ {i}
+        self.changed.emit(chosen)
 
 
 class FolderInput(QLineEdit):
@@ -246,13 +280,25 @@ class FolderPicker(QWidget):
         while self.box.count() > depth:
             self.box.takeAt(depth)
 
-    def _add_level(self, parent):
+    @property
+    def can_nest(self):
+        return self.folder is not None and self.levels[-1].folder != self.folder
+
+    def nest(self):
+        self._add_level(self.folder, True)
+        self.levels[-1].add.click()
+        self.changed.emit()
+
+    def _add_level(self, parent, even_empty=False):
         try:
             folders = library.subfolders(parent)
         except OSError:
             return
+        if not folders and not even_empty:
+            return
         depth = len(self.levels)
         level = FlowRow()
+        level.folder, level.empty = parent, not folders
         buttons = []
         for folder in folders:
             chip = QPushButton(objectName="chip", checkable=True, toolTip=folder.name)
@@ -271,6 +317,7 @@ class FolderPicker(QWidget):
         field.hide()
         field.returnPressed.connect(self.finish)
         field.cancelled.connect(self._close_entry)
+        level.add = add
         level.flow.addWidget(add)
         level.flow.addWidget(field)
         self.levels.append(level)
@@ -286,13 +333,16 @@ class FolderPicker(QWidget):
     def _close_entry(self):
         if not self.entry:
             return
-        _, _, add, field = self.entry
+        depth, _, add, field = self.entry
         self.entry = None
         if field.hasFocus():
             self.setFocus()
         field.clear()
         field.hide()
         add.show()
+        if self.levels[depth].empty:
+            self._trim(depth)
+            self.changed.emit()
 
     def finish(self):
         """Creates the folder that is being typed, if any; False if that failed."""
@@ -324,30 +374,82 @@ class FolderPicker(QWidget):
         self.changed.emit()
 
 
-class PassageCard(QFrame):
+class Card(QFrame):
     clicked = Signal()
 
-    def __init__(self, title, details, remove):
-        super().__init__(objectName="passage")
+    def __init__(self, title, tip):
+        super().__init__(objectName="passage", toolTip=tip)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setToolTip("Anklicken: anhören und anpassen")
-        box = QVBoxLayout(self, spacing=2)
-        box.setContentsMargins(14, 10, 8, 6)
-        text = QLabel(title, wordWrap=True, textFormat=Qt.TextFormat.PlainText)
-        box.addWidget(text)
+        self.box = QVBoxLayout(self, spacing=2)
+        self.box.setContentsMargins(14, 10, 8, 6)
+        self.box.addWidget(QLabel(title, wordWrap=True, textFormat=Qt.TextFormat.PlainText))
+
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
+            self.clicked.emit()
+
+
+class PassageCard(Card):
+    def __init__(self, title, details, remove):
+        super().__init__(title, "Anklicken: anhören und anpassen")
         row = QHBoxLayout()
         row.addWidget(QLabel(details, objectName="hint"), 1)
         self.listen_button = button("Anhören", self.clicked.emit, "small")
         self.remove_button = button("Entfernen", remove, "small")
         row.addWidget(self.listen_button)
         row.addWidget(self.remove_button)
-        box.addLayout(row)
-
-    def mouseReleaseEvent(self, event):
-        if event.button() == Qt.MouseButton.LeftButton and self.rect().contains(event.position().toPoint()):
-            self.clicked.emit()
+        self.box.addLayout(row)
 
     def set_active(self, active):
         self.setProperty("active", active)
         self.style().unpolish(self)
         self.style().polish(self)
+
+
+class MatchCard(Card):
+    def __init__(self, ratio, path):
+        super().__init__(path.stem, "Anklicken: diesen Clip anhören")
+        self.box.setContentsMargins(14, 10, 14, 10)
+        folder = " / ".join(path.parent.relative_to(library.ROOT).parts) or "Soundboard"
+        details = QLabel(f"{ratio:.0%} · {folder}".replace("%", " %"), objectName="hint", wordWrap=True)
+        details.setTextFormat(Qt.TextFormat.PlainText)
+        self.box.addWidget(details)
+
+
+class Toast(QFrame):
+    expired = Signal()
+
+    def __init__(self, parent):
+        super().__init__(parent, objectName="toast")
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground)
+        row = QHBoxLayout(self, spacing=18)
+        row.setContentsMargins(20, 14, 14, 14)
+        self.text = QLabel()
+        self.undo_button = button("Rückgängig", self._undo, tip="Strg+Z")
+        row.addWidget(self.text)
+        row.addWidget(self.undo_button)
+        self.action = None
+        self.timer = QTimer(self, singleShot=True, interval=5000)
+        self.timer.timeout.connect(self._expire)
+        self.hide()
+
+    def offer(self, text, action):
+        self.text.setText(text)
+        self.action = action
+        self.show()
+        self.place()
+        self.raise_()
+        self.timer.start()
+
+    def place(self):
+        self.adjustSize()
+        self.move((self.parent().width() - self.width()) // 2, self.parent().height() - self.height() - 40)
+
+    def _undo(self):
+        self.timer.stop()
+        self.hide()
+        self.action()
+
+    def _expire(self):
+        self.hide()
+        self.expired.emit()

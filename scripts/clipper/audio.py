@@ -13,6 +13,9 @@ RATE = 48000
 ENV_RATE = 100
 ENV_STEP = RATE // ENV_RATE
 TRACK_NAMES = ["Alles", "Spiel", "Discord", "Mikro"]
+# Decoded tracks can exceed full scale, so they are stored a bit quieter.
+HEADROOM = 0.75
+FULL_SCALE = 32768 * HEADROOM
 LOUDNESS = -16
 LIMIT_DB = -1.5
 LEAD = 0.06
@@ -43,11 +46,49 @@ def decode(path):
         files = [Path(folder) / str(i) for i in range(count)]
         outputs = []
         for i, file in enumerate(files):
-            outputs += ["-map", f"0:a:{i}", "-f", "s16le", "-ar", RATE, "-ac", 2, file]
+            outputs += ["-map", f"0:a:{i}", "-af", f"volume={HEADROOM}", "-f", "s16le", "-ar", RATE, "-ac", 2, file]
         ffmpeg("-i", path, *outputs)
         tracks = [np.fromfile(file, np.int16).reshape(-1, 2) for file in files]
     length = max(map(len, tracks))
-    return [np.pad(track, ((0, length - len(track)), (0, 0))) for track in tracks]
+    tracks = [np.pad(track, ((0, length - len(track)), (0, 0))) for track in tracks]
+    if count == len(TRACK_NAMES):
+        tracks[1:] = [delay(track, find_delay(tracks[0], track)) for track in tracks[1:]]
+    return tracks
+
+
+def find_delay(everything, track):
+    """The recorder starts its tracks up to 0.2 s apart. "Alles" contains the others, so it shows by how much."""
+    size, slack = 10 * RATE, RATE // 2
+    frames = (len(track) - 2 * slack) // size
+    if frames < 1:
+        return 0
+    region = track[slack : slack + frames * size].astype(np.float32).mean(axis=1).reshape(frames, size)
+    energy = np.square(region).sum(axis=1)
+    for frame in energy.argsort()[::-1][:3]:
+        if energy[frame] < 100 * size:
+            break
+        needle, first = region[frame], frame * size
+        hay = everything[first : first + size + 2 * slack].astype(np.float32).mean(axis=1)
+        n = 1 << (len(hay) + size - 1).bit_length()
+        score = np.fft.irfft(np.fft.rfft(hay, n) * np.conj(np.fft.rfft(needle, n)), n)[: 2 * slack + 1]
+        if 0.8 < score.max() / energy[frame] < 1.25:
+            return int(score.argmax()) - slack
+    return 0
+
+
+def delay(track, samples):
+    if samples >= 0:
+        return np.pad(track, ((samples, 0), (0, 0)))[: len(track)]
+    return np.pad(track, ((0, -samples), (0, 0)))[-samples:]
+
+
+def heard(tracks):
+    """Without the tracks that are being subtracted, which are written as negative numbers."""
+    return {track for track in tracks if track >= 0}
+
+
+def load(path):
+    return np.frombuffer(ffmpeg("-i", path, "-vn", *raw(), "-").stdout, np.float32).reshape(-1, 2)
 
 
 def end_time(path):
@@ -78,7 +119,7 @@ def next_to_load(spans):
 def envelope(track):
     usable = track[: len(track) // ENV_STEP * ENV_STEP].astype(np.float32)
     if track.dtype == np.int16:
-        usable /= 32768
+        usable /= FULL_SCALE
     return np.abs(usable).reshape(-1, ENV_STEP * 2).max(axis=1)
 
 
@@ -90,6 +131,10 @@ def kept(start, end, cuts):
         start = max(start, b)
     parts.append((start, end))
     return [(a, b) for a, b in parts if b - a > 0.001]
+
+
+def after(parts, moment):
+    return [(max(start, moment), end) for start, end in parts if end > moment]
 
 
 def quiet_limit(env):
@@ -200,13 +245,18 @@ class Session:
 
     def _mix(self, start, end, enabled):
         first, last = max(0, round(start * RATE)), round(end * RATE)
-        parts = [self.tracks[i][first:last].astype(np.float32) / 32768 for i in sorted(enabled)]
+        parts = [
+            self.tracks[abs(i)][first:last].astype(np.float32) / (FULL_SCALE if i >= 0 else -FULL_SCALE)
+            for i in sorted(enabled)
+        ]
         return sum(parts) if parts else np.zeros((max(0, last - first), 2), np.float32)
 
     def snap(self, start, end, enabled, first, last):
         """The model's word times are often up to a second off, so move both edges to the actual sound."""
 
         def sound():
+            if min(enabled) < 0:
+                return envelope(self.mix(start, end, enabled))
             return np.max([self.envelopes[i][round(start * ENV_RATE) : round(end * ENV_RATE)] for i in enabled], axis=0)
 
         first_word_end, last_word_start = first[2], last[1]
@@ -241,8 +291,14 @@ def loudness(data):
     return float(found[-1]) if found else -70.0
 
 
+def fades(audio, longest):
+    """Seconds of fade in and out, short enough to stay off the first and last word after a pause."""
+    longest = min(longest, len(audio) / RATE / 4)
+    return [min(longest, quiet) if quiet >= 0.04 else longest for quiet in quiet_edges(envelope(audio))]
+
+
 def render(audio, fade):
-    """The Audacity macro Fclipedit, followed by fades that stay off the first and last word after a pause."""
+    """The Audacity macro Fclipedit, followed by fades."""
     if not len(audio) or np.abs(audio).max() < 0.001:
         raise ValueError("Auf den gewählten Spuren ist hier nichts zu hören.")
     audio = (audio - audio.mean(axis=0)).astype(np.float32)
@@ -250,8 +306,7 @@ def render(audio, fade):
     if level <= -69:
         level = 20 * np.log10(np.sqrt(np.square(audio).mean()))
     duration = len(audio) / RATE
-    longest = min(fade, duration / 4)
-    fade_in, fade_out = (min(longest, quiet) if quiet >= 0.04 else longest for quiet in quiet_edges(envelope(audio)))
+    fade_in, fade_out = fades(audio, fade)
     filters = [
         f"volume={LOUDNESS - level:.2f}dB",
         f"alimiter=limit={10 ** (LIMIT_DB / 20):.4f}:attack=5:release=50:level=0:latency=1",

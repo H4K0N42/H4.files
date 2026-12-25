@@ -4,21 +4,24 @@ from datetime import datetime
 
 import numpy as np
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QTextBlockFormat, QTextCharFormat, QTextCursor
+from PySide6.QtGui import QColor, QPainter, QPainterPath, QPen, QPolygonF, QTextBlockFormat, QTextCharFormat, QTextCursor
 from PySide6.QtWidgets import QTextEdit, QWidget
 
 import style
-from audio import ENV_RATE
+from audio import ENV_RATE, heard
 
 TRACK_COLORS = [QColor(c) for c in ("#c8c8cc", "#4ade9c", "#7d9bff", "#fbbf5c")]
 ACCENT = QColor(style.PRIMARY)
 CLIP_POINT = QColor(style.ERROR)
 CUT = QColor(239, 68, 68, 110)
+UNUSED = QColor("#44454c")
+SUBTRACTED = QColor("#8f4a4a")
 LIFT = QColor(255, 255, 255, 40)
+FADE = QColor(0, 0, 0, 130)
+FADE_LINE = QColor("#fbbf5c")
 AXIS = 26
 PAUSE = 0.7
-REACH = 5
-EXTEND_PIXELS = 40
+CLOSE_PIXELS = 40
 MIN_LENGTH = 0.05
 MAX_LINE_WORDS = 40
 
@@ -29,6 +32,11 @@ def track_color(track):
 
 def clock(session, seconds):
     return datetime.fromtimestamp(session.start + seconds).strftime("%H:%M:%S")
+
+
+def fade_gain(fade, moment):
+    silent, full = fade
+    return min(max((moment - silent) / (full - silent), 0), 1)
 
 
 class Timeline(QWidget):
@@ -48,6 +56,8 @@ class Timeline(QWidget):
         self.range = None
         self.adjustable = editing
         self.playhead = None
+        self.fades = []
+        self.faded = None
         self.drag = None
         self.passage = None
         self.cuts = []
@@ -112,7 +122,7 @@ class Timeline(QWidget):
                 continue
             outside = self.x(end) - self.x(start) - overlap
             covered = overlap / (self.x(last) - self.x(first))
-            if covered >= 0.8 or overlap > EXTEND_PIXELS or outside <= 5:
+            if covered >= 0.8 or overlap > CLOSE_PIXELS or outside <= 5:
                 lifted.append((first, last))
         return lifted
 
@@ -127,6 +137,7 @@ class Timeline(QWidget):
             return
         edge = self._edge(x)
         self.before = self.range
+        self.pressed = x
         self.drag = ("edge", edge) if edge is not None else ("new", x)
 
     def mouseMoveEvent(self, event):
@@ -139,11 +150,13 @@ class Timeline(QWidget):
         if kind == "cut":
             self.cutting = tuple(sorted((self.time(origin), self.time(x))))
             self.lifting = self._lifted(*self.cutting)
+        elif abs(x - self.pressed) <= 5:
+            self.range = self.before
         elif kind == "edge":
-            other = self.range[1 - origin]
+            other = self.before[1 - origin]
             now = min(self.time(x), other - MIN_LENGTH) if origin == 0 else max(self.time(x), other + MIN_LENGTH)
             self.range = (now, other) if origin == 0 else (other, now)
-        elif abs(x - origin) > 5:
+        elif not self.editing:
             self.range = tuple(sorted((self.time(origin), self.time(x))))
         self.update()
 
@@ -165,30 +178,25 @@ class Timeline(QWidget):
                 self.restored.emit(lifted)
             elif chosen:
                 self.cut.emit(*chosen)
-        elif kind == "new" and abs(event.position().x() - origin) <= 5:
+        elif abs(event.position().x() - self.pressed) <= 5 or (kind == "new" and self.editing):
             self.range = self.before
-            self._click(self.time(origin))
+            self._click(self.pressed)
         elif self.range[1] - self.range[0] < MIN_LENGTH:
             self.range = self.before
-        elif self.editing or kind == "edge":
+        elif kind == "edge":
             self.adjusted.emit(*self.range)
         else:
             chosen, self.range = self.range, None
             self.selected.emit(*chosen)
         self.update()
 
-    def _click(self, moment):
-        if not self.adjustable or not self.range:
-            self.seek.emit(moment)
-            return
-        start, end = self.range
-        if not start - REACH <= moment <= end + REACH:
-            self.seek.emit(moment)
-            return
-        moved = (moment, end) if abs(moment - start) <= abs(moment - end) else (start, moment)
-        if moved[1] - moved[0] >= MIN_LENGTH:
-            self.range = moved
-            self.adjusted.emit(*moved)
+    def _click(self, x):
+        if self.adjustable and self.range and 0 <= self.x(self.range[0]) - x <= CLOSE_PIXELS:
+            self.seek.emit(self.range[0])
+        elif self._edge(x) == 1:
+            self.seek.emit(max(self.range[0], self.range[1] - 1))
+        else:
+            self.seek.emit(self.time(x))
 
     def paintEvent(self, _):
         painter = QPainter(self)
@@ -225,14 +233,21 @@ class Timeline(QWidget):
 
         edges = np.linspace(start * ENV_RATE, end * ENV_RATE, width + 1).astype(int)
         for track, env in enumerate(self.session.envelopes):
-            color = track_color(track) if track in self.session_enabled() else QColor("#44454c")
-            painter.setPen(color)
+            enabled = self.session_enabled()
+            painter.setPen(track_color(track) if track in enabled else SUBTRACTED if -track in enabled else UNUSED)
+            faded = self.fades if track in enabled and self.range == self.faded else []
             middle = self.row_height * (track + 0.5)
             for x in range(width):
                 values = env[edges[x] : max(edges[x + 1], edges[x] + 1)]
                 if len(values):
-                    height = max(0.5, math.sqrt(float(values.max())) * self.row_height * 0.46)
+                    moment = start + x / width * (end - start)
+                    inside = faded and self.range[0] <= moment <= self.range[1]
+                    gain = min(fade_gain(fade, moment) for fade in faded) if inside else 1
+                    height = max(0.5, math.sqrt(float(values.max()) * gain) * self.row_height * 0.46)
                     painter.drawLine(QPointF(x, middle - height), QPointF(x, middle + height))
+
+        if self.range == self.faded:
+            self._paint_fades(painter)
 
         painter.setPen(QPen(CLIP_POINT, 2))
         for _, moment in self.session.clips:
@@ -252,6 +267,28 @@ class Timeline(QWidget):
         while tick < end:
             painter.drawText(QPointF(self.x(tick) + 2, bottom + 17), clock(self.session, tick))
             tick += step
+
+    def _paint_fades(self, painter):
+        painter.save()
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        for track in heard(self.session_enabled()):
+            top = self.row_height * track
+            half = self.row_height / 2
+            for silent, full in self.fades:
+                left, right = self.x(silent), self.x(full)
+                steps = [i / 24 for i in range(25)]
+                for side in (-1, 1):
+                    curve = [
+                        QPointF(left + (right - left) * step, top + half + side * math.sqrt(step) * half * 0.92)
+                        for step in steps
+                    ]
+                    outer = top + half + side * half
+                    painter.setPen(Qt.PenStyle.NoPen)
+                    painter.setBrush(FADE)
+                    painter.drawPolygon(QPolygonF([QPointF(left, outer), *curve, QPointF(right, outer)]))
+                    painter.setPen(QPen(FADE_LINE, 1.5))
+                    painter.drawPolyline(QPolygonF(curve))
+        painter.restore()
 
     enabled = None
 
@@ -324,7 +361,7 @@ class Transcript(QTextEdit):
         for start, track, line in to_lines(session, session.enabled):
             write_marks(start)
             write(f"{clock(session, start)}  ", QColor(style.FAINT))
-            if len(session.enabled) > 1:
+            if len(heard(session.enabled)) > 1:
                 write(f"{session.names[track]}  ", track_color(track), True)
             for word in line:
                 self.starts.append(cursor.position())

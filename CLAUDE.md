@@ -147,7 +147,8 @@ to `~/Documents/Soundboard/Hagen` (default `0cue`), optionally with a trigger in
 `corrections.py` learns from edits to the suggested name: a correction seen twice is applied by itself, undoing
 it deletes it. The list lives in `~/.local/share/clipper/corrections.json` (the repo is public).
 The queue must stay outside the soundboard folder, which is backed up to the NAS. The track names in
-`audio.py` follow the `-a` order in `gsr_wrapper.sh`. `transcribe-cpp.nix` in `autoclip` is shared by both.
+`audio.py` follow the `-a` order in `gsr_wrapper.sh`; `decode` lines the tracks up, since the recorder starts them
+up to 0.2 s apart (without that, subtracting a track from "Alles" would not cancel it). `transcribe-cpp.nix` in `autoclip` is shared by both.
 
 `downloads` sorts `~/Downloads` into `~/Downloads++` (`dl.py`) and runs a local content search over both
 (`search/`, launched from `startup.kdl`) with a Vicinae extension (`vicinae/`). The extension, the
