@@ -50,6 +50,7 @@
     done
     sleep 2
   '';
+  systemd.services.openrgb.restartIfChanged = false;
   services.udev.extraRules = ''
     SUBSYSTEMS=="usb|hidraw", ATTRS{idVendor}=="0d8c", ATTRS{idProduct}=="0135", TAG+="uaccess", TAG+="CMEDIA_Q9_1"
     SUBSYSTEMS=="usb|hidraw", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="0c04", TAG+="uaccess", TAG+="RAZER_Firefly_V2"

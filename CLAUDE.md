@@ -19,7 +19,9 @@ add one. Commits go directly on `main`.
 **Don't write self-explanatory comments.** Default to none: no comments or docstrings that restate what
 the code, option or name already says, no section labels, no end-of-line notes on variables. Only
 comment a non-obvious *why* (a workaround, a hidden constraint, a surprising value), as short as
-possible. Leave the user's own comments alone.
+possible. **Never comment a one-liner** (a single option or
+statement), even if the reason isn't obvious; explain it in the reply instead. A comment is fine above a
+longer block whose purpose can't be seen from the code. Leave the user's own comments alone.
 
 ## Commands
 
