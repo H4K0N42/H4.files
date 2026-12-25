@@ -1,0 +1,266 @@
+import json
+import re
+import subprocess
+import sys
+import tempfile
+import threading
+from datetime import datetime
+from pathlib import Path
+
+import numpy as np
+
+RATE = 48000
+ENV_RATE = 100
+ENV_STEP = RATE // ENV_RATE
+TRACK_NAMES = ["Alles", "Spiel", "Discord", "Mikro"]
+LOUDNESS = -16
+LIMIT_DB = -1.5
+LEAD = 0.06
+# Every worker loads its own copy of the model into VRAM.
+ONE_WORKER = threading.Lock()
+
+
+def ffmpeg(*args, data=None):
+    return subprocess.run(
+        ["ffmpeg", "-nostdin", "-hide_banner", "-y", *map(str, args)],
+        input=data,
+        stdin=subprocess.DEVNULL if data is None else None,
+        capture_output=True,
+        check=True,
+    )
+
+
+def raw(rate=RATE, channels=2):
+    return ["-f", "f32le", "-ar", rate, "-ac", channels]
+
+
+def decode(path):
+    probe = ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0"]
+    count = len(subprocess.run([*probe, path], capture_output=True, text=True, check=True).stdout.split())
+    if not count:
+        raise ValueError("keine Tonspur")
+    with tempfile.TemporaryDirectory(prefix="clipper-") as folder:
+        files = [Path(folder) / str(i) for i in range(count)]
+        outputs = []
+        for i, file in enumerate(files):
+            outputs += ["-map", f"0:a:{i}", "-f", "s16le", "-ar", RATE, "-ac", 2, file]
+        ffmpeg("-i", path, *outputs)
+        tracks = [np.fromfile(file, np.int16).reshape(-1, 2) for file in files]
+    length = max(map(len, tracks))
+    return [np.pad(track, ((0, length - len(track)), (0, 0))) for track in tracks]
+
+
+def end_time(path):
+    try:
+        return datetime.strptime(path.stem, "Replay_%Y-%m-%d_%H-%M-%S").timestamp()
+    except ValueError:
+        return path.stat().st_mtime
+
+
+def time_span(path):
+    probe = ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path]
+    try:
+        duration = float(subprocess.run(probe, capture_output=True, text=True).stdout)
+    except ValueError:
+        duration = 0
+    end = end_time(path)
+    return end - duration, end
+
+
+def next_to_load(spans):
+    """The newest clip, or the first one of the overlapping clips that lead up to it."""
+    chosen = max(spans, key=lambda path: spans[path][1])
+    while earlier := [p for p in spans if spans[p][0] < spans[chosen][0] < spans[p][1]]:
+        chosen = min(earlier, key=lambda path: spans[path][0])
+    return chosen
+
+
+def envelope(track):
+    usable = track[: len(track) // ENV_STEP * ENV_STEP].astype(np.float32)
+    if track.dtype == np.int16:
+        usable /= 32768
+    return np.abs(usable).reshape(-1, ENV_STEP * 2).max(axis=1)
+
+
+def kept(start, end, cuts):
+    parts = []
+    for a, b in sorted(cuts):
+        if a > start:
+            parts.append((start, min(a, end)))
+        start = max(start, b)
+    parts.append((start, end))
+    return [(a, b) for a, b in parts if b - a > 0.001]
+
+
+def quiet_limit(env):
+    return max(0.005, float(env.max()) * 0.05)
+
+
+def quiet_edges(env):
+    """Seconds of near silence before the first and after the last sound."""
+
+    def lead(part):
+        loud = part > quiet_limit(part[:ENV_RATE])
+        return float(loud.argmax()) / ENV_RATE if loud.any() else 0.0
+
+    return (lead(env), lead(env[::-1])) if len(env) else (0.0, 0.0)
+
+
+def neighbour_tail(env, word):
+    """Seconds at the start of `env` that still belong to the word before the one expected at `word` seconds."""
+    word = round(word * ENV_RATE)
+    if len(env) < word + 20 or env[:3].max() <= quiet_limit(env[word : word + ENV_RATE]):
+        return 0.0
+    env = np.max([env[i : len(env) - 2 + i] for i in range(3)], axis=0)
+    rise = 0.3 * env[word + 5 : word + 60].max()
+    top = 0
+    # The previous word has to fade by then; a later dip is more likely a stop consonant inside the word itself.
+    for i in range(word + 9):
+        top = max(top, env[i])
+        if env[i] > 0.6 * top:
+            continue
+        low = i
+        for j in range(i, min(word + 35, len(env))):
+            if env[j] < env[low]:
+                low = j
+            elif env[j] >= max(rise, 1.7 * env[low]):
+                return (low + 1) / ENV_RATE
+    return 0.0
+
+
+class Session:
+    """Clips that overlap in time, joined into one timeline. All times are seconds from its start."""
+
+    def __init__(self, path, tracks, end):
+        self.tracks = tracks
+        self.start = end - len(tracks[0]) / RATE
+        self.clips = [(path, self.duration)]
+        self.names = TRACK_NAMES if len(tracks) == len(TRACK_NAMES) else [f"Spur {i + 1}" for i in range(len(tracks))]
+        self.words = {}
+        self.envelopes = [envelope(track) for track in tracks]
+        discord = 2 if self.names is TRACK_NAMES and self.envelopes[2].max() > 0.02 else 0
+        self.enabled = {discord}
+        self.passages = []
+
+    @property
+    def duration(self):
+        return len(self.tracks[0]) / RATE
+
+    def overlaps(self, tracks, end):
+        begin = end - len(tracks[0]) / RATE
+        return len(tracks) == len(self.tracks) and self.start <= begin < self.start + self.duration
+
+    def append(self, path, tracks, end):
+        old_end = self.duration
+        begin = self._align(tracks, round((end - self.start) * RATE) - len(tracks[0]))
+        tail = len(self.tracks[0]) - begin
+        self.clips.append((path, (begin + len(tracks[0])) / RATE))
+        self.tracks = [np.concatenate([old, new[tail:]]) for old, new in zip(self.tracks, tracks)]
+        self.envelopes = [envelope(track) for track in self.tracks]
+        return old_end
+
+    def _align(self, tracks, expected):
+        # File names only have full seconds, so the shared audio decides the exact offset.
+        size, slack = 5 * RATE, 4 * RATE
+        overlap = len(self.tracks[0]) - expected
+        expected = min(expected, len(self.tracks[0]))
+        if overlap < size + 2 * slack:
+            return expected
+        frames = (overlap - 2 * slack) // size
+        best = None
+        for i, track in enumerate(tracks):
+            region = track[slack : slack + frames * size].astype(np.float32).mean(axis=1).reshape(frames, size)
+            energy = np.square(region).mean(axis=1)
+            frame = int(energy.argmax())
+            if best is None or energy[frame] > best[0]:
+                best = energy[frame], i, slack + frame * size
+        energy, i, position = best
+        if energy < 100:
+            return expected
+        needle = tracks[i][position : position + size].astype(np.float32).mean(axis=1)
+        first = max(0, expected + position - slack)
+        hay = self.tracks[i][first : expected + position + size + slack].astype(np.float32).mean(axis=1)
+        n = 1 << (len(hay) + size - 1).bit_length()
+        score = np.fft.irfft(np.fft.rfft(hay, n) * np.conj(np.fft.rfft(needle, n)), n)[: len(hay) - size + 1]
+        shift = int(score.argmax())
+        match = hay[shift : shift + size]
+        similarity = score[shift] / (np.linalg.norm(match) * np.linalg.norm(needle) + 1)
+        return min(first + shift - position, len(self.tracks[0])) if similarity > 0.7 else expected
+
+    def mix(self, start, end, enabled, cuts=()):
+        if not cuts:
+            return self._mix(start, end, enabled)
+        parts = [self._mix(a, b, enabled) for a, b in kept(start, end, cuts)]
+        ramp = np.linspace(0, 1, RATE // 200, dtype=np.float32)[:, None]
+        for before, after in zip(parts, parts[1:]):
+            size = min(len(ramp), len(before), len(after))
+            before[len(before) - size :] *= ramp[:size][::-1]
+            after[:size] *= ramp[:size]
+        return np.concatenate(parts) if parts else np.zeros((0, 2), np.float32)
+
+    def _mix(self, start, end, enabled):
+        first, last = max(0, round(start * RATE)), round(end * RATE)
+        parts = [self.tracks[i][first:last].astype(np.float32) / 32768 for i in sorted(enabled)]
+        return sum(parts) if parts else np.zeros((max(0, last - first), 2), np.float32)
+
+    def snap(self, start, end, enabled, first, last):
+        """The model's word times are often up to a second off, so move both edges to the actual sound."""
+
+        def sound():
+            return np.max([self.envelopes[i][round(start * ENV_RATE) : round(end * ENV_RATE)] for i in enabled], axis=0)
+
+        first_word_end, last_word_start = first[2], last[1]
+        env = sound()
+        start += neighbour_tail(env, max(0, first[1] - start))
+        end -= neighbour_tail(env[::-1], max(0, end - last[2]))
+        env = sound()
+        before, after = quiet_edges(env)
+        begin = min(start + max(0, before - LEAD), max(start, first_word_end - LEAD))
+        finish = max(end - max(0, after - LEAD), min(end, last_word_start + LEAD))
+        return (begin, finish) if finish - begin > 2 * LEAD else (start, end)
+
+    def transcribe(self, track, since):
+        """Transcribe from `since`, moved back to the last pause so that no word is cut in half."""
+        known = self.words.get(track, [])
+        cut = 0.0
+        for before, word in zip(known, known[1:]):
+            if word[1] - before[2] > 0.5 and word[1] < since - 1:
+                cut = word[1] - 0.2
+        data = self.mix(cut, self.duration, {track}).tobytes()
+        speech = ffmpeg(*raw(), "-i", "-", *raw(16000, 1), "-", data=data).stdout
+        worker = [sys.executable, Path(__file__).with_name("transcribe.py")]
+        with ONE_WORKER:
+            output = subprocess.run(worker, input=speech, capture_output=True, check=True).stdout
+        fresh = [(text, t0 + cut, t1 + cut) for text, t0, t1 in json.loads(output)]
+        return [word for word in known if word[1] < cut] + fresh
+
+
+def loudness(data):
+    log = ffmpeg(*raw(), "-i", "-", "-af", "ebur128", "-f", "null", "-", data=data).stderr.decode()
+    found = re.findall(r"^\s+I:\s+(-?[\d.]+) LUFS", log, re.MULTILINE)
+    return float(found[-1]) if found else -70.0
+
+
+def render(audio, fade):
+    """The Audacity macro Fclipedit, followed by fades that stay off the first and last word after a pause."""
+    if not len(audio) or np.abs(audio).max() < 0.001:
+        raise ValueError("Auf den gewählten Spuren ist hier nichts zu hören.")
+    audio = (audio - audio.mean(axis=0)).astype(np.float32)
+    level = loudness(audio.tobytes())
+    if level <= -69:
+        level = 20 * np.log10(np.sqrt(np.square(audio).mean()))
+    duration = len(audio) / RATE
+    longest = min(fade, duration / 4)
+    fade_in, fade_out = (min(longest, quiet) if quiet >= 0.04 else longest for quiet in quiet_edges(envelope(audio)))
+    filters = [
+        f"volume={LOUDNESS - level:.2f}dB",
+        f"alimiter=limit={10 ** (LIMIT_DB / 20):.4f}:attack=5:release=50:level=0:latency=1",
+    ]
+    if fade > 0:
+        filters += [f"afade=t=in:d={fade_in:.3f}", f"afade=t=out:st={duration - fade_out:.3f}:d={fade_out:.3f}"]
+    output = ffmpeg(*raw(), "-i", "-", "-af", ",".join(filters), *raw(), "-", data=audio.tobytes()).stdout
+    return np.frombuffer(output, np.float32).reshape(-1, 2)
+
+
+def encode(audio, path):
+    ffmpeg(*raw(), "-i", "-", "-c:a", "libmp3lame", "-q:a", 2, path, data=audio.tobytes())

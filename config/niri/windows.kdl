@@ -151,3 +151,8 @@ window-rule {
         urgent-gradient from="#ff0000ee" to="#ff0000ee" angle=135
     }
 }
+
+window-rule {
+    match app-id="^clipper$"
+    open-on-output "DP-2"
+}

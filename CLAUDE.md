@@ -139,13 +139,23 @@ downloads to `~/.t3/userdata/speech/models`, and writes transcripts to `~/.local
 deleted automatically). It reads `clips.json` from the repo, not the store copy, so edits there apply
 immediately without a rebuild.
 
+`clipper` (Ctrl+F8) cuts soundboard clips out of a replay. `capture.sh` saves a normal replay, moves the
+new file to `~/Videos/Clips_Queue` and opens `clipper.py` (PySide6, tiled on DP-2; an open window
+picks up new queue files by itself). Clips that overlap in time are joined into one timeline. Selected
+passages get the Audacity macro `Fclipedit` rebuilt in ffmpeg (`audio.py`) plus short fades, and are saved
+to `~/Documents/Soundboard/Hagen` (default `0cue`), optionally with a trigger in autoclip's `clips.json`.
+`corrections.py` learns from edits to the suggested name: a correction seen twice is applied by itself, undoing
+it deletes it. The list lives in `~/.local/share/clipper/corrections.json` (the repo is public).
+The queue must stay outside the soundboard folder, which is backed up to the NAS. The track names in
+`audio.py` follow the `-a` order in `gsr_wrapper.sh`. `transcribe-cpp.nix` in `autoclip` is shared by both.
+
 `downloads` sorts `~/Downloads` into `~/Downloads++` (`dl.py`) and runs a local content search over both
 (`search/`, launched from `startup.kdl`) with a Vicinae extension (`vicinae/`). The extension, the
 models and the `dl` command are declared in `nix/desktop/home-manager/downloads.nix`. The
 repo is public: index, models, logs and thumbnails belong in `~/.local/share/download-search` and
 `~/.cache/download-search`, never here.
 
-Two scripts are exceptions to the store-copy rule, because `startup.kdl` runs them straight from
-`~/H4.files/scripts/`; edits apply on next launch without a rebuild: `external/niri_tweaks/niri_tilemod.py`
-and `steam_autoclose.sh` (closes the Steam window on a hidden workspace while a game is focused, since
+Three scripts are exceptions to the store-copy rule, because they run straight from
+`~/H4.files/scripts/`; edits apply on next launch without a rebuild: `clipper/`,
+`external/niri_tweaks/niri_tilemod.py` and `steam_autoclose.sh` (closes the Steam window on a hidden workspace while a game is focused, since
 it would throttle the in-game overlay to about 1 fps).

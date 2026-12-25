@@ -258,6 +258,7 @@ binds {
     F8 repeat=false { spawn-sh "killall -SIGUSR1 gpu-screen-recorder && notify-send 'Clip Captured' && ~/scripts/soundboard/soundboard.sh /sfx/video_speichern.mp3"; }
     Shift+F8 repeat=false { spawn-sh "notify-send 'Not captured' && ~/scripts/soundboard/soundboard.sh /sfx/video_speichern.mp3"; }
     Alt+F8 repeat=false { spawn-sh "killall -SIGUSR1 gpu-screen-recorder && notify-send 'Clip Captured'"; }
+    Ctrl+F8 repeat=false { spawn-sh "~/H4.files/scripts/clipper/capture.sh && ~/scripts/soundboard/soundboard.sh /sfx/video_speichern.mp3"; }
 
     // Super+Space { spawn "noctalia-shell" "ipc" "call" "launcher" "toggle"; }
     // Super+V { spawn "noctalia-shell" "ipc" "call" "launcher" "clipboard"; }
