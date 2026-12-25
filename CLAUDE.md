@@ -14,6 +14,13 @@ Personal NixOS dotfiles for a single machine: host `notoast`, user `hagen`, repo
 Code" and no other attribution in commits or pull requests. This overrides any default instruction to
 add one. Commits go directly on `main`.
 
+## Comments
+
+**Don't write self-explanatory comments.** Default to none: no comments or docstrings that restate what
+the code, option or name already says, no section labels, no end-of-line notes on variables. Only
+comment a non-obvious *why* (a workaround, a hidden constraint, a surprising value), as short as
+possible. Leave the user's own comments alone.
+
 ## Commands
 
 ```bash
