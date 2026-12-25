@@ -14,6 +14,7 @@ spawn-sh-at-startup "sleep 5; eval $(gnome-keyring-daemon --start --components=p
 spawn-sh-at-startup "sleep 5; /run/current-system/sw/libexec/polkit-kde-authentication-agent-1"
 spawn-sh-at-startup "sleep 5; bash /home/hagen/scripts/soundboard/run.sh"
 spawn-sh-at-startup "bash /home/hagen/scripts/discord_opendeck.sh"
+spawn-sh-at-startup "bash /home/hagen/H4.files/scripts/steam_autoclose.sh"
 
 spawn-at-startup "vicinae" "server"
 spawn-at-startup "tidal-hifi"

@@ -57,6 +57,7 @@ window-rule {
     match app-id="factorio"
     match app-id="cs2"
     match app-id=r#".*\.exe"#
+    match app-id="^steam$" title="^Steam Big Picture Mode$"
 
     open-on-workspace "gaming"
     open-fullscreen true
