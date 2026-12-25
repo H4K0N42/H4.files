@@ -8,12 +8,19 @@ Personal NixOS dotfiles for a single machine: host `notoast`, user `hagen`, repo
 `~/H4.files`. There is no application code, no test suite, and no build system beyond Nix.
 "Building" means rebuilding the system or the home environment.
 
+## Git
+
+**Never add Claude as a co-author.** No `Co-Authored-By: Claude …` line, no "Generated with Claude
+Code" and no other attribution in commits or pull requests. This overrides any default instruction to
+add one. Commits go directly on `main`.
+
 ## Commands
 
 ```bash
 # Apply changes (nh reads NH_OS_FLAKE / NH_HOME_FLAKE, set in home.nix sessionVariables)
-nh os switch -u                  # system generation
-nh home switch -u                # home-manager generation
+nh os switch                     # system generation
+nh home switch                   # home-manager generation
+# add -u to also update all flake inputs (bumps flake.lock)
 
 # Evaluate/build without activating — use these to check a change compiles
 nix build ./nix/desktop/system#nixosConfigurations.notoast.config.system.build.toplevel
@@ -24,8 +31,8 @@ pre-commit run --all-files       # gitleaks secret scan (only configured hook)
 git submodule update --init      # scripts/external/niri_tweaks
 ```
 
-`flake.lock` files are committed (the ignore rule in `.gitignore` is commented out); `-u` on the
-`nh` commands bumps them.
+`flake.lock` files are committed (the ignore rule in `.gitignore` is commented out). To apply just a
+config change, leave out `-u`, otherwise unrelated updates come along.
 
 `~/scripts/update.sh` (also run at login from `startup.kdl`) re-execs itself in a ghostty window and
 runs `nh os switch -u` + `flatpak update`; it spawns `update2.sh` in a second window, which runs
@@ -33,7 +40,7 @@ runs `nh os switch -u` + `flatpak update`; it spawns `update2.sh` in a second wi
 
 ## Architecture
 
-Two independent flakes, both pinning `nixos-26.05` and additionally importing `nixos-unstable` as an
+Two independent flakes, both pinning `nixos-26.11` and additionally importing `nixos-unstable` as an
 `unstable` arg passed through `specialArgs` / `extraSpecialArgs`. Packages are pulled from `unstable`
 selectively by appending a second list to `environment.systemPackages` / `home.packages`.
 
@@ -42,11 +49,14 @@ selectively by appending a second list to `environment.systemPackages` / `home.p
   `5-network`, `6-locale`, `7-packages` (system packages **and** all `services`/`programs`/
   `virtualisation` blocks — this is the largest and most-edited module), `8-ai` (ollama-rocm), plus
   the `maccel` flake module. `3-nvidia.nix` is a leftover from a previous GPU and is **not imported**.
-  The flake also applies the `nix-cachyos-kernel` overlay, but `2-boot` currently uses
-  `unstable.linuxPackages` (the cachyos kernel line is commented out).
+  The kernel is `unstable.linuxPackages`; the `nix-cachyos-kernel` input, overlay and kernel lines are
+  all commented out. Docker is socket-activated, not started at boot (`2-boot`); the
+  `docker compose up -d` in `startup.kdl` is what brings it up.
   `/etc/nixos` is a symlink to this directory (`NH_OS_FLAKE=/etc/nixos`).
 - `nix/desktop/home-manager/` — `homeConfigurations."hagen"`. `~/.config/home-manager` is a symlink to
-  this directory, so `nh home switch` evaluates the repo in place.
+  this directory, so `nh home switch` evaluates the repo in place. It has an extra `nixpkgs-2605`
+  input, used only for the noctalia v4 recipes (see below). `home.nix` also holds several patched or
+  wrapped packages (`beeper-wrapped`, `vlc-av1`, `lmstudio-rocm`, …); the comments there say why.
 
 ### GPU: AMD + ROCm
 
@@ -88,7 +98,19 @@ autostart entries, so a behavioural change usually belongs in `config/niri/binds
 `scripts/dc_mute/` talks to the Hyprland IPC socket) are likewise stale under niri.
 
 The bar/shell is noctalia (quickshell-based), configured under `config/noctalia/` including a QML
-plugin in `config/noctalia/plugins/mullvad/`.
+plugin in `config/noctalia/plugins/mullvad/`. It is still v4, which 26.11 dropped: `home.nix` builds the
+26.05 recipe against current packages, with `patches/noctalia-qs-qt6.12.patch` and QtQuick imports
+pinned to 6.11. QML files in the plugin need the same `import QtQuick 6.11` pin.
+
+### RGB lighting (partly outside the repo)
+
+OpenRGB runs as a system service (`7-packages`); `4-devices` adds a `preStart` that waits for the USB
+devices, because OpenRGB scans only once. It keeps its settings in `/var/lib/OpenRGB`, including the
+LED counts of the mainboard headers (header 1 = 1, header 2 = 16, the CPU fan). If the counts are lost,
+the fan falls back to its built-in rainbow; header 1 must stay at 1 or Artemis renumbers the fan.
+
+Artemis is the official build in `~/.local/opt/artemis` (not in the repo, does not update itself),
+launched from `startup.kdl` via its `start.sh`. Its settings are in `~/.local/share/Artemis`.
 
 ### scripts/
 
@@ -99,6 +121,9 @@ old code. `midivol` (MIDI fader → per-app PipeWire volume) and `edgewarp` (out
 `outputs.kdl`; 1 px strips on the shared edge warp the cursor to the physically matching x after niri
 moves it across) are launched from `config/niri/startup.kdl`, as is `soundboard/run.sh` (a plain
 shell script, not Python, that builds PipeWire null-sink/loopback routing via `pactl`).
-`scripts/external/niri_tweaks` is a git submodule (upstream `heyoeyo/niri_tweaks`). It is the
-exception to the store-copy rule: `startup.kdl` runs `niri_tilemod.py` straight from
-`~/H4.files/scripts/external/niri_tweaks/`, so edits there apply on next launch without a rebuild.
+`scripts/external/niri_tweaks` is a git submodule (upstream `heyoeyo/niri_tweaks`).
+
+Two scripts are exceptions to the store-copy rule, because `startup.kdl` runs them straight from
+`~/H4.files/scripts/`; edits apply on next launch without a rebuild: `external/niri_tweaks/niri_tilemod.py`
+and `steam_autoclose.sh` (closes the Steam window on a hidden workspace while a game is focused, since
+it would throttle the in-game overlay to about 1 fps).
