@@ -163,9 +163,17 @@ window-rule {
 }
 
 recent-windows {
+    // Show the switcher instantly (default: 150).
+    open-delay-ms 0
+
     highlight {
         corner-radius 12
+        padding 20
     }
+    previews {
+        max-scale 0.1
+    }
+
 }
 
 // Noctalia
@@ -270,7 +278,8 @@ animations {
         spring damping-ratio=1.2 stiffness=1000 epsilon=0.0001
     }
 
-    /-recent-windows-close {
-        spring damping-ratio=1.0 stiffness=800 epsilon=0.001
+    // Close the Alt-Tab switcher instantly, without a fade-out.
+    recent-windows-close {
+        off
     }
 }

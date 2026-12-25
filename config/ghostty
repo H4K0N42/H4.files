@@ -43,7 +43,7 @@
 # resize-overlay-duration = 4s 200ms
 background-opacity = 0.75
 cursor-style = block_hollow
-shell-integration-features = no-cursor, sudo, title
+shell-integration-features = no-cursor, sudo, title, ssh-terminfo
 
 #background = #1e004d
 background = #000000

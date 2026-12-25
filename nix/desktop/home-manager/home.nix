@@ -179,7 +179,6 @@ in
       element-desktop
       upscayl
       obsidian
-      nextcloud-client
       gnome-calculator
       simple-scan
       filezilla
@@ -211,7 +210,6 @@ in
       neovim
       lazygit
       dig
-      teamspeak6-client
       motrix
       osu-lazer-bin
       lmstudio-rocm
