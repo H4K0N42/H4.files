@@ -34,6 +34,23 @@
 
     i2c.enable = true;
   };
+
+  # OpenRGB scans for devices only once at startup. If USB is slow to come up it
+  # finds nothing and the lights stay on their built-in rainbow, so wait for the
+  # keyboard, mouse, mousepad and mainboard controller first (at most 20 s).
+  systemd.services.openrgb.preStart = ''
+    for _ in $(seq 40); do
+      missing=0
+      for id in 1E7D:2FEE 1E7D:2E2C 1532:0C04 0B05:19AF; do
+        set -- /sys/bus/hid/devices/*:$id.*/hidraw/hidraw*
+        [ -e "$1" ] || missing=1
+      done
+      [ "$missing" = 0 ] && break
+      sleep 0.5
+    done
+    # The devices register several interfaces one after the other.
+    sleep 2
+  '';
   services.udev.extraRules = ''
     SUBSYSTEMS=="usb|hidraw", ATTRS{idVendor}=="0d8c", ATTRS{idProduct}=="0135", TAG+="uaccess", TAG+="CMEDIA_Q9_1"
     SUBSYSTEMS=="usb|hidraw", ATTRS{idVendor}=="1532", ATTRS{idProduct}=="0c04", TAG+="uaccess", TAG+="RAZER_Firefly_V2"
