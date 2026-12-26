@@ -10,7 +10,8 @@ dl status          Stand des Suchindex
 Bei jedem Login verschiebt `run.sh` alles, was seit 7 Tagen unverändert in `~/Downloads` liegt. Bei Ordnern zählt die
 neueste Datei darin.
 
-Suche in Vicinae: `Super+A`. Enter kopiert die Datei, Strg+Enter öffnet sie.
+Suche in Vicinae: `Super+A`. Enter kopiert Dateien, öffnet Ordner direkt in der Liste und entpackt Archive
+vorher in einen Ordner gleichen Namens. Strg+Enter öffnet mit dem Standardprogramm, Strg+Umschalt+C kopiert Ordner und Archive.
 
 - `dl.py`: Kommandozeile. Regeln stehen in `sort_config.json`. Ordner werden nur als Ganzes nach `Directories` verschoben.
 - `search/server.py`: Suchdienst (`run.sh`, gestartet aus `startup.kdl`), überwacht die Ordner und startet bei Änderungen den Indexer.

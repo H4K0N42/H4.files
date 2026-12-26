@@ -14,6 +14,7 @@ CACHE = HOME / ".cache/download-search"
 THUMBS = CACHE / "thumbs"
 MODELS = DATA / "models"
 DB_PATH = DATA / "index.db"
+UNPACKING = ".entpackt-"
 SOCKET = Path(os.environ.get("XDG_RUNTIME_DIR", "/tmp")) / "download-search.sock"
 
 SCHEMA = """

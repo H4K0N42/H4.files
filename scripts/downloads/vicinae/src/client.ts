@@ -10,6 +10,7 @@ export type Hit = {
   score: number;
   caption: string;
   thumb: string | null;
+  preview: string | null;
   page: number | null;
   snippet: string;
   copies: string[];

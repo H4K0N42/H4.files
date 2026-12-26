@@ -59,5 +59,6 @@ pkgs.mkShell {
   buildInputs = [
     python
     pkgs.ffmpeg
+    pkgs.libarchive
   ];
 }

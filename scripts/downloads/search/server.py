@@ -4,13 +4,16 @@ import json
 import math
 import os
 import re
+import shutil
 import signal
 import socketserver
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 import unicodedata
+import zipfile
 from collections import OrderedDict, defaultdict
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
@@ -19,8 +22,12 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 
 import common
+from extract import kind_of
 from load import STATE
-from common import CACHE, ROOTS, SOCKET, THUMBS, connect, query_tokens
+from common import CACHE, ROOTS, SOCKET, THUMBS, UNPACKING, connect, query_tokens
+
+MAX_LISTING = 1000
+UNPACK_LOCK = threading.Lock()
 
 TYPE_WORDS = {
     "pdf": {"pdf"}, "pdfs": {"pdf"}, "video": {"video"}, "videos": {"video"}, "clip": {"video"},
@@ -48,6 +55,7 @@ class Snapshot:
             f["fold"] = fold(f["name"])
             root = next((r for r in ROOTS if f["path"].startswith(str(r) + "/")), None)
             f["foldpath"] = fold(str(Path(f["path"]).parent.relative_to(root))) if root else ""
+        self.by_path = {f["path"]: f for f in self.files}
         self.names = [f["fold"] for f in self.files]
         self.paths = [f["foldpath"] for f in self.files]
         self.by_content = defaultdict(list)
@@ -56,7 +64,7 @@ class Snapshot:
                 self.by_content[f["content_id"]].append(i)
         self.contents = {
             r["id"]: dict(r)
-            for r in db.execute("SELECT id, hash, substr(caption,1,1500) caption, captioned, extracted, length(text) chars FROM contents")
+            for r in db.execute("SELECT id, hash, caption, captioned, extracted, length(text) chars FROM contents")
         }
         self.spaces = {}
         for name, spaces, dim in (("text", ("text", "caption"), 384), ("image", ("image",), 768)):
@@ -229,6 +237,44 @@ class Engine:
         hits.sort(key=lambda h: -h[0])
         return self.render(snap, hits, limit)
 
+    @staticmethod
+    def item(snap, f, meta=None, score=0):
+        c = f["content_id"]
+        content = snap.contents.get(c, {})
+        thumb = THUMBS / f"{content['hash']}.jpg" if content else None
+        caption, snippet = content.get("caption", ""), meta[1] if meta else ""
+        # Stored snippets are cut at 300 characters; show the whole page description instead.
+        if snippet and (at := caption.find(snippet)) >= 0:
+            end = caption.find("\n", caption.find("Schlagwörter", at))
+            snippet = caption[at : end if end > at else None]
+        return {
+            "path": f["path"], "name": f["name"], "kind": f["kind"], "size": f["size"], "mtime": f["mtime"], "added": f["added"] or f["mtime"],
+            "score": round(score, 3), "caption": caption[:1500],
+            "thumb": str(thumb) if thumb and thumb.exists() else None,
+            "preview": str(thumb.with_stem(f"{thumb.stem}-klein")) if thumb and thumb.exists() else None,
+            "page": meta[0] if meta and meta[0] else None, "snippet": snippet,
+            "copies": [snap.files[j]["path"] for j in snap.by_content[c] if snap.files[j]["path"] != f["path"]] if c else [],
+        }
+
+    def listing(self, path):
+        folder = inside_downloads(path)
+        entries = [e for e in os.scandir(folder) if not e.name.startswith(".")]
+        entries.sort(key=lambda e: (not e.is_dir(), [int(x) if x.isdigit() else x for x in re.split(r"(\d+)", fold(e.name))]))
+        items = []
+        for e in entries[:MAX_LISTING]:
+            known = self.snap.by_path.get(e.path)
+            if not known:
+                try:
+                    st = e.stat()
+                except OSError:
+                    continue
+                known = {
+                    "path": e.path, "name": e.name, "kind": "folder" if e.is_dir() else kind_of(e.name),
+                    "size": st.st_size, "mtime": st.st_mtime, "added": common.birth_time(e.path), "content_id": None,
+                }
+            items.append(self.item(self.snap, known))
+        return {"items": items, "total": len(entries)}
+
     def render(self, snap, hits, limit):
         out, seen = [], {}
         for score, i, meta in hits:
@@ -238,15 +284,7 @@ class Engine:
                 continue
             if not os.path.exists(f["path"]):
                 continue
-            content = snap.contents.get(c, {})
-            thumb = THUMBS / f"{content['hash']}.jpg" if content else None
-            item = {
-                "path": f["path"], "name": f["name"], "kind": f["kind"], "size": f["size"], "mtime": f["mtime"], "added": f["added"] or f["mtime"],
-                "score": round(score, 3), "caption": content.get("caption", ""),
-                "thumb": str(thumb) if thumb and thumb.exists() else None,
-                "page": meta[0] if meta and meta[0] else None, "snippet": meta[1] if meta else "",
-                "copies": [snap.files[j]["path"] for j in snap.by_content[c] if j != i] if c else [],
-            }
+            item = self.item(snap, f, meta, score)
             if c:
                 seen[c] = item
             out.append(item)
@@ -271,6 +309,46 @@ class Engine:
             "waiting": sum(c["id"] in live and not c["extracted"] for c in cs),
             "uncaptioned": sum(live.get(c["id"]) in kinds and not c["captioned"] and c["extracted"] != 2 for c in cs),
         }
+
+
+def inside_downloads(path):
+    real = Path(path).resolve()
+    if not any(real.is_relative_to(r.resolve()) for r in ROOTS):
+        raise ValueError("liegt nicht in den Downloads")
+    return real
+
+
+def unpack(path):
+    """Entpackt neben das Archiv in einen Ordner gleichen Namens. Gibt es den schon, wird nichts überschrieben."""
+    archive = inside_downloads(path)
+    name = re.sub(r"(\.tar)?\.[^.]+$", "", archive.name)
+    target = archive.with_name(name)
+    fresh = not (target.is_dir() and any(target.iterdir()))
+    if fresh:
+        if target.exists() and not target.is_dir():
+            raise ValueError(f"{name} gibt es schon als Datei")
+        if zipfile.is_zipfile(archive):
+            with zipfile.ZipFile(archive) as z:
+                need = sum(i.file_size for i in z.infolist())
+            if need > shutil.disk_usage(archive.parent).free - 2**31:
+                raise ValueError(f"zu wenig Speicherplatz, entpackt {need / 2**30:.1f} GB")
+        # Unpack hidden and rename at the end, so that a failure never leaves a half-filled folder.
+        tmp = Path(tempfile.mkdtemp(prefix=UNPACKING, dir=archive.parent))
+        try:
+            run = subprocess.run(
+                ["bsdtar", "-xf", str(archive), "-C", str(tmp)], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                env={**os.environ, "LC_ALL": "C.UTF-8"}, start_new_session=True,
+            )
+            if run.returncode:
+                raise ValueError((run.stderr.strip().splitlines() or ["Entpacken fehlgeschlagen"])[0])
+            tmp.chmod(0o755)
+            tmp.rename(target)
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+    while len(inner := list(target.iterdir())) == 1 and inner[0].is_dir() and not inner[0].is_symlink():
+        target = inner[0]
+    return {"path": str(target), "fresh": fresh}
 
 
 def note_to_pdf(path):
@@ -301,6 +379,11 @@ class Handler(BaseHTTPRequestHandler):
                 body = {"items": self.engine.search(a.get("q", ""), a.get("kind", ""))}
             elif u.path == "/similar":
                 body = {"items": self.engine.similar(a["path"])}
+            elif u.path == "/list":
+                body = self.engine.listing(a["path"])
+            elif u.path == "/unpack":
+                with UNPACK_LOCK:
+                    body = unpack(a["path"])
             elif u.path == "/status":
                 body = self.engine.status()
             elif u.path == "/note-pdf":

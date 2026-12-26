@@ -17,7 +17,7 @@ import urllib.request
 from pathlib import Path
 
 import common
-from common import ROOTS, THUMBS, connect
+from common import ROOTS, THUMBS, UNPACKING, connect
 from extract import extract, kind_of
 from load import Governor, die_with_parent, yield_to_everyone
 
@@ -29,7 +29,7 @@ CAPTION_KINDS = ("image", "note", "video", "pdf", "document")
 PROMPT = (
     "Beschreibe dieses Bild auf Deutsch in höchstens 2 Sätzen, damit man es per Suche wiederfindet: was ist zu "
     "sehen, um welches Thema geht es (bei Schulnotizen: Fach und Thema), welche Programme, Spiele, Figuren oder "
-    'Orte erkennst du sicher. Danach eine Zeile "Schlagwörter:" mit 8 kurzen Suchbegriffen.'
+    'Orte erkennst du sicher. Danach eine Zeile "Schlagwörter:" mit 8 kurzen Suchbegriffen. Verwende keine Gedankenstriche.'
 )
 
 
@@ -59,7 +59,10 @@ def walk():
             parts = Path(d).relative_to(root).parts
             base = category_depth(root, parts)
             inner = max(0, len(parts) - base)
-            dirs[:] = [x for x in dirs if x not in SKIP_DIRS and not (x.startswith(".") and not parts)]
+            dirs[:] = [
+                x for x in dirs
+                if x not in SKIP_DIRS and not x.startswith(UNPACKING) and not (x.startswith(".") and not parts)
+            ]
             if inner == 1:
                 yield Path(d), "folder", 0, True
             images = sum(kind_of(n) == "image" for n in names)
@@ -127,7 +130,8 @@ def prune(db):
         db.execute("DELETE FROM fts WHERE rowid=?", (r["id"],))
         db.execute("DELETE FROM words WHERE rowid=?", (r["id"],))
         db.execute("DELETE FROM contents WHERE id=?", (r["id"],))
-        (THUMBS / f"{r['hash']}.jpg").unlink(missing_ok=True)
+        for name in (f"{r['hash']}.jpg", f"{r['hash']}-klein.jpg"):
+            (THUMBS / name).unlink(missing_ok=True)
     db.commit()
 
 
@@ -208,6 +212,23 @@ def store_vectors(db, cid, space, rows):
     db.executemany("INSERT INTO vectors VALUES(?,?,?,?,?)", [(cid, *r) for r in rows])
 
 
+def save_preview(thumb, digest):
+    """Vicinae streckt große Bilder auf fast die ganze Höhe, dann ist kein Platz mehr für den Text."""
+    small = thumb.copy()
+    small.thumbnail((440, 180))
+    small.save(THUMBS / f"{digest}-klein.jpg", quality=88)
+
+
+def add_missing_previews():
+    from PIL import Image
+
+    names = {p.name for p in THUMBS.glob("*.jpg")}
+    for name in names:
+        if not name.endswith("-klein.jpg") and f"{name[:-4]}-klein.jpg" not in names:
+            with Image.open(THUMBS / name) as im:
+                save_preview(im, name[:-4])
+
+
 def compute(models, path, kind, digest):
     if kind == "folder":
         names = []
@@ -232,6 +253,7 @@ def compute(models, path, kind, digest):
         thumb = ex.images[len(ex.images) // 2 if kind == "video" else 0][1].copy()
         thumb.thumbnail((640, 640))
         thumb.save(THUMBS / f"{digest}.jpg", quality=82)
+        save_preview(thumb, digest)
     return text, tv, iv
 
 
@@ -350,6 +372,14 @@ def unload_model():
         pass
 
 
+def without_dashes(t):
+    """Das Modell hält sich nicht zuverlässig an die Vorgabe im Prompt."""
+    t = re.sub(r"^\s*[–—]\s*", "- ", t, flags=re.M)
+    t = re.sub(r"\s+[–—]\s+(?=\d)", " - ", t)
+    t = re.sub(r"\s+[–—]\s+|[–—]\s+|\s+[–—]", ", ", t)
+    return re.sub(r"[–—]", "-", t)
+
+
 def caption_image(db, im, governor):
     im = im.copy()
     im.thumbnail((1024, 1024))
@@ -381,7 +411,7 @@ def caption_image(db, im, governor):
                     break
         if finished:
             break
-    cap = cap.strip()
+    cap = without_dashes(cap.strip())
     db.execute("INSERT OR REPLACE INTO captions VALUES(?,?)", (key, cap))
     db.commit()
     return cap
@@ -474,6 +504,7 @@ def main():
     added, gone, _ = scan(db)
     log(f"{added} neu/geändert, {gone} entfernt")
     prune(db)
+    add_missing_previews()
     extracted = threading.Event()
     captions = threading.Thread(target=caption_worker, args=(extracted, governor), daemon=True)
     if not args.no_captions:

@@ -1,5 +1,5 @@
 import { homedir } from "node:os";
-import { dirname } from "node:path";
+import { basename, dirname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { useEffect, useState } from "react";
 import {
@@ -14,6 +14,7 @@ import {
   closeMainWindow,
   open,
   showToast,
+  useNavigation,
 } from "@vicinae/api";
 import { type Hit, type Status, request } from "./client";
 
@@ -50,16 +51,37 @@ function fileSize(n: number) {
   return `${(n / 1024 ** i).toLocaleString("de-DE", { maximumFractionDigits: 1 })} ${"BKMGT"[i]}B`;
 }
 
-function markdown(h: Hit) {
+const withoutKeywords = (t: string) => t.replace(/\n*\**Schlagwörter:.*/g, "").trim();
+
+const facts = (h: Hit) =>
+  [
+    (KINDS[h.kind] ?? KINDS.other).label,
+    h.kind === "folder" ? "" : fileSize(h.size),
+    new Date(h.added * 1000).toLocaleDateString("de-DE", { dateStyle: "medium" }),
+    h.copies.length ? `${h.copies.length + 1}× vorhanden` : "",
+    short(dirname(h.path)),
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
+function markdown(h: Hit, details: boolean) {
+  const trim = details ? (t: string) => t : withoutKeywords;
   const parts: string[] = [];
-  if (h.thumb) parts.push(`![](${pathToFileURL(h.thumb)})`);
-  if (h.snippet) {
-    const text = h.snippet.replace(/[\\`*_#<>[\]|~]/g, "\\$&").replace(/\n+/g, "  \n");
+  if (h.preview) parts.push(`![](${pathToFileURL(h.preview)})`);
+  const inCaption = h.snippet !== "" && h.caption.startsWith(h.snippet.slice(0, 200));
+  if (h.snippet && (h.page || !inCaption)) {
+    const text = trim(h.snippet)
+      .replace(/[\\`*_#<>[\]|~]/g, "\\$&")
+      .replace(/\n+/g, "  \n");
     parts.push(`${h.page ? `**Seite ${h.page}**\n\n` : ""}${text}`);
   }
-  if (h.caption && !h.caption.startsWith(h.snippet.slice(0, 60) || "\0")) parts.push(h.caption);
+  const pageOnly = h.page && h.snippet && (inCaption || (h.kind === "note" && !details));
+  if (h.caption && !pageOnly) parts.push(trim(h.caption));
+  if (!details) parts.push(`*${facts(h).replace(/[\\`*_<>[\]]/g, "\\$&")}*`);
   return parts.join("\n\n");
 }
+
+const isArchive = (h: Hit) => /\.(zip|rar|7z|tar|tgz|tbz2|txz|tar\.\w+)$/i.test(h.name) && h.kind !== "folder";
 
 async function copyHit(h: Hit) {
   await Clipboard.copy({ file: h.path });
@@ -80,7 +102,10 @@ async function openHit(h: Hit) {
   }
 }
 
-function Results({ similarTo }: { similarTo?: Hit }) {
+function Results({ similarTo, folder }: { similarTo?: Hit; folder?: string }) {
+  const { push } = useNavigation();
+  const [total, setTotal] = useState(0);
+  const local = similarTo !== undefined || folder !== undefined;
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState("");
   const [items, setItems] = useState<Hit[]>([]);
@@ -88,16 +113,20 @@ function Results({ similarTo }: { similarTo?: Hit }) {
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
+  const [details, setDetails] = useState(false);
 
   useEffect(() => {
     const abort = new AbortController();
     setLoading(true);
-    const result = similarTo
-      ? request<{ items: Hit[] }>("/similar", { path: similarTo.path }, abort.signal)
-      : request<{ items: Hit[] }>("/search", { q: query, kind }, abort.signal);
+    const result: Promise<{ items: Hit[]; total?: number }> = folder
+      ? request("/list", { path: folder }, abort.signal)
+      : similarTo
+        ? request("/similar", { path: similarTo.path }, abort.signal)
+        : request("/search", { q: query, kind }, abort.signal);
     result
       .then((r) => {
         setItems(r.items);
+        setTotal(r.total ?? r.items.length);
         setError(undefined);
         setLoading(false);
       })
@@ -108,25 +137,54 @@ function Results({ similarTo }: { similarTo?: Hit }) {
         setLoading(false);
       });
     return () => abort.abort();
-  }, [query, kind, reload, similarTo]);
+  }, [query, kind, reload, similarTo, folder]);
 
   useEffect(() => {
     request<Status>("/status").then(setStatus, () => {});
   }, [reload]);
 
+  const unindexed = items.some((h) => !h.preview && ["image", "pdf", "video"].includes(h.kind));
+  useEffect(() => {
+    if (!folder || !unindexed || reload >= 10) return;
+    const timer = setTimeout(() => setReload((n) => n + 1), 3000);
+    return () => clearTimeout(timer);
+  }, [folder, unindexed, reload]);
+
+  async function unpackHit(h: Hit) {
+    const toast = await showToast({ style: Toast.Style.Animated, title: "Wird entpackt", message: h.name });
+    try {
+      const r = await request<{ path: string; fresh: boolean }>("/unpack", { path: h.path });
+      toast.style = Toast.Style.Success;
+      toast.title = r.fresh ? "Entpackt" : "War schon entpackt";
+      push(<Results folder={r.path} />);
+    } catch (e) {
+      toast.style = Toast.Style.Failure;
+      toast.title = "Entpacken fehlgeschlagen";
+      toast.message = e instanceof Error ? e.message : String(e);
+    }
+  }
+
   const open_ = status ? status.waiting + status.uncaptioned : 0;
-  const subtitle = open_ > 0 ? `Index ${status?.paused ? "pausiert" : "läuft noch"}, ${open_} Dateien offen` : String(items.length);
+  const subtitle = folder
+    ? total > items.length
+      ? `die ersten ${items.length} von ${total}`
+      : String(total)
+    : open_ > 0
+      ? `Index ${status?.paused ? "pausiert" : "läuft noch"}, ${open_} Dateien offen`
+      : String(items.length);
 
   return (
     <List
       isLoading={loading}
       isShowingDetail={items.length > 0}
-      filtering={similarTo !== undefined}
-      onSearchTextChange={similarTo ? undefined : setQuery}
-      navigationTitle={similarTo ? `Ähnlich wie ${similarTo.name}` : "Downloads"}
-      searchBarPlaceholder={similarTo ? "Treffer filtern" : "Was suchst du? z. B. „Ableitung Produktregel“"}
+      filtering={local}
+      onSearchTextChange={local ? undefined : setQuery}
+      navigationTitle={folder ? short(folder) : similarTo ? `Ähnlich wie ${similarTo.name}` : "Downloads"}
+      searchBarPlaceholder={
+        folder ? `In ${basename(folder)} filtern` : similarTo ? "Treffer filtern" : "Was suchst du?"
+      }
       searchBarAccessory={
-        similarTo ? undefined : (
+        local ? undefined : (
           <List.Dropdown tooltip="Dateityp" onChange={setKind}>
             {FILTERS.map(([value, title]) => (
               <List.Dropdown.Item key={value} title={title} value={value} />
@@ -137,10 +195,21 @@ function Results({ similarTo }: { similarTo?: Hit }) {
     >
       <List.EmptyView
         icon={error ? Icon.Warning : Icon.MagnifyingGlass}
-        title={error ? "Suchdienst nicht erreichbar" : loading ? "Suche" : "Nichts gefunden"}
+        title={
+          error
+            ? "Suchdienst nicht erreichbar"
+            : loading
+              ? "Suche"
+              : folder
+                ? "Keine Treffer in diesem Ordner"
+                : "Nichts gefunden"
+        }
         description={error ? "bash ~/scripts/downloads/run.sh" : undefined}
       />
-      <List.Section title={query || similarTo ? "Treffer" : "Neueste zuerst"} subtitle={subtitle}>
+      <List.Section
+        title={folder ? basename(folder) : query || similarTo ? "Treffer" : "Neueste zuerst"}
+        subtitle={subtitle}
+      >
         {items.map((h) => {
           const k = KINDS[h.kind] ?? KINDS.other;
           return (
@@ -148,40 +217,63 @@ function Results({ similarTo }: { similarTo?: Hit }) {
               key={h.path}
               id={h.path}
               title={h.name}
-              icon={h.thumb ? { source: pathToFileURL(h.thumb).href, mask: Image.Mask.RoundedRectangle } : { fileIcon: h.path }}
+              icon={
+                h.thumb
+                  ? { source: pathToFileURL(h.thumb).href, mask: Image.Mask.RoundedRectangle }
+                  : { fileIcon: h.path }
+              }
               dragContent={{ file: h.path }}
               detail={
                 <List.Item.Detail
-                  markdown={markdown(h)}
+                  markdown={markdown(h, details)}
                   metadata={
-                    <List.Item.Detail.Metadata>
-                      <List.Item.Detail.Metadata.TagList title="Typ">
-                        <List.Item.Detail.Metadata.TagList.Item text={k.label} color={k.color} />
-                      </List.Item.Detail.Metadata.TagList>
-                      <List.Item.Detail.Metadata.Label title="Ort" text={short(dirname(h.path))} />
-                      <List.Item.Detail.Metadata.Label
-                        title="Geladen"
-                        text={new Date(h.added * 1000).toLocaleString("de-DE", { dateStyle: "medium", timeStyle: "short" })}
-                      />
-                      {h.kind !== "folder" && (
-                        <List.Item.Detail.Metadata.Label title="Größe" text={fileSize(h.size)} />
-                      )}
-                      {h.copies.length > 0 && (
-                        <List.Item.Detail.Metadata.Label title="Kopien" text={h.copies.map(short).join(", ")} />
-                      )}
-                    </List.Item.Detail.Metadata>
+                    details && (
+                      <List.Item.Detail.Metadata>
+                        <List.Item.Detail.Metadata.TagList title="Typ">
+                          <List.Item.Detail.Metadata.TagList.Item text={k.label} color={k.color} />
+                        </List.Item.Detail.Metadata.TagList>
+                        <List.Item.Detail.Metadata.Label title="Ort" text={short(dirname(h.path))} />
+                        <List.Item.Detail.Metadata.Label
+                          title="Geladen"
+                          text={new Date(h.added * 1000).toLocaleString("de-DE", {
+                            dateStyle: "medium",
+                            timeStyle: "short",
+                          })}
+                        />
+                        {h.kind !== "folder" && (
+                          <List.Item.Detail.Metadata.Label title="Größe" text={fileSize(h.size)} />
+                        )}
+                        {h.copies.length > 0 && (
+                          <List.Item.Detail.Metadata.Label title="Kopien" text={h.copies.map(short).join(", ")} />
+                        )}
+                      </List.Item.Detail.Metadata>
+                    )
                   }
                 />
               }
               actions={
                 <ActionPanel>
-                  <Action title="Kopieren" icon={Icon.CopyClipboard} onAction={() => copyHit(h)} />
+                  {h.kind === "folder" ? (
+                    <Action.Push title="Ordner ansehen" icon={Icon.Folder} target={<Results folder={h.path} />} />
+                  ) : isArchive(h) ? (
+                    <Action title="Entpacken und ansehen" icon={Icon.Folder} onAction={() => unpackHit(h)} />
+                  ) : (
+                    <Action title="Kopieren" icon={Icon.CopyClipboard} onAction={() => copyHit(h)} />
+                  )}
                   <Action
                     title={h.kind === "note" ? "Als PDF öffnen" : "Öffnen"}
                     icon={Icon.Eye}
                     shortcut={{ modifiers: ["ctrl"], key: "return" }}
                     onAction={() => openHit(h)}
                   />
+                  {(h.kind === "folder" || isArchive(h)) && (
+                    <Action
+                      title="Kopieren"
+                      icon={Icon.CopyClipboard}
+                      shortcut={{ modifiers: ["ctrl", "shift"], key: "c" }}
+                      onAction={() => copyHit(h)}
+                    />
+                  )}
                   <Action.ShowInFinder title="Im Ordner zeigen" path={h.path} />
                   <Action.CopyToClipboard
                     title="Pfad kopieren"
@@ -193,6 +285,12 @@ function Results({ similarTo }: { similarTo?: Hit }) {
                     icon={Icon.MagnifyingGlass}
                     shortcut={{ modifiers: ["ctrl"], key: "d" }}
                     target={<Results similarTo={h} />}
+                  />
+                  <Action
+                    title={details ? "Weniger Angaben" : "Alle Angaben"}
+                    icon={Icon.Info01}
+                    shortcut={{ modifiers: ["ctrl"], key: "i" }}
+                    onAction={() => setDetails((d) => !d)}
                   />
                   <Action.OpenWith title="Öffnen mit" path={h.path} />
                   <Action.Trash
