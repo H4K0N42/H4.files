@@ -1,5 +1,7 @@
+import { spawn } from "node:child_process";
+import { open as openFile } from "node:fs/promises";
 import { homedir } from "node:os";
-import { basename, dirname } from "node:path";
+import { basename, dirname, extname } from "node:path";
 import { pathToFileURL } from "node:url";
 import { useEffect, useState } from "react";
 import {
@@ -86,6 +88,34 @@ const isArchive = (h: Hit) => /\.(zip|rar|7z|tar|tgz|tbz2|txz|tar\.\w+)$/i.test(
 async function copyHit(h: Hit) {
   await Clipboard.copy({ file: h.path });
   await closeMainWindow();
+}
+
+const IMAGE_TYPES: Record<string, string> = {
+  jpg: "jpeg",
+  tif: "tiff",
+  svg: "svg+xml",
+  ico: "vnd.microsoft.icon",
+};
+
+async function copyImage(h: Hit) {
+  try {
+    const ext = extname(h.path).slice(1).toLowerCase();
+    const file = await openFile(h.path);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const copy = spawn("wl-copy", ["--type", `image/${IMAGE_TYPES[ext] ?? ext}`], {
+          stdio: [file.fd, "ignore", "ignore"],
+        });
+        copy.on("error", reject);
+        copy.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`wl-copy: ${code}`))));
+      });
+    } finally {
+      await file.close();
+    }
+    await closeMainWindow();
+  } catch (e) {
+    await showToast({ style: Toast.Style.Failure, title: "Kopieren fehlgeschlagen", message: String(e) });
+  }
 }
 
 async function openHit(h: Hit) {
@@ -257,6 +287,8 @@ function Results({ similarTo, folder }: { similarTo?: Hit; folder?: string }) {
                     <Action.Push title="Ordner ansehen" icon={Icon.Folder} target={<Results folder={h.path} />} />
                   ) : isArchive(h) ? (
                     <Action title="Entpacken und ansehen" icon={Icon.Folder} onAction={() => unpackHit(h)} />
+                  ) : h.kind === "image" ? (
+                    <Action title="Bild kopieren" icon={Icon.Image} onAction={() => copyImage(h)} />
                   ) : (
                     <Action title="Kopieren" icon={Icon.CopyClipboard} onAction={() => copyHit(h)} />
                   )}
@@ -266,9 +298,9 @@ function Results({ similarTo, folder }: { similarTo?: Hit; folder?: string }) {
                     shortcut={{ modifiers: ["ctrl"], key: "return" }}
                     onAction={() => openHit(h)}
                   />
-                  {(h.kind === "folder" || isArchive(h)) && (
+                  {(h.kind === "folder" || h.kind === "image" || isArchive(h)) && (
                     <Action
-                      title="Kopieren"
+                      title={h.kind === "image" ? "Als Datei kopieren" : "Kopieren"}
                       icon={Icon.CopyClipboard}
                       shortcut={{ modifiers: ["ctrl", "shift"], key: "c" }}
                       onAction={() => copyHit(h)}
