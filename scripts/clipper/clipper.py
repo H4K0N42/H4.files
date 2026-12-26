@@ -467,7 +467,7 @@ class Window(QWidget):
         self.folders = FolderPicker()
         self.folders.changed.connect(self._show_folder)
         self.folders.failed.connect(lambda message: QMessageBox.warning(self, "Clipper", message))
-        self.trigger = QLineEdit(placeholderText="Leave empty, or for example: bist du slow, bist du slov")
+        self.trigger = QLineEdit(placeholderText="Leave empty, or for example: bist du slow, das ist asozial")
         holder = QWidget()
         inner = QVBoxLayout(holder)
         inner.setContentsMargins(0, 0, 0, 0)

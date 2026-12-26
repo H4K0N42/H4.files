@@ -42,6 +42,15 @@ COOLDOWN_SECONDS = 1.5
 LOG_DIR = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "autoclip"
 LOG_EVERY = 4 * RATE
 ANY_WORD = "*"
+EXACT, DEFAULT = "genau", "normal"
+LEVELS = {EXACT: 1.0, DEFAULT: 0.85, "locker": 0.75}
+MAX_HINTS = 30
+# German and English spellings that the speech model mixes up, reduced to one sound. The order matters.
+SOUNDS = [
+    ("sch", "S"), ("sh", "S"), ("ch", "X"), ("ck", "k"), ("ph", "f"), ("th", "s"), ("ow", "o"), ("ov", "o"), ("aw", "o"),
+    ("ie", "i"), ("ei", "ai"), ("qu", "kf"), ("x", "ks"), ("ß", "s"), ("z", "s"), ("v", "f"), ("w", "f"), ("d", "t"),
+    ("b", "p"), ("g", "k"), ("c", "k"), ("y", "i"), ("ä", "e"), ("ö", "o"), ("ü", "u"), ("h", ""),
+]
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
@@ -75,6 +84,16 @@ def matches(heard, wanted):
     return wanted in (heard, ANY_WORD) or (typos > 0 and edit_distance(heard, wanted) <= typos)
 
 
+def to_sound(word):
+    for spelling, sound in SOUNDS:
+        word = word.replace(spelling, sound)
+    return re.sub(r"(.)\1+", r"\1", word)
+
+
+def similarity(heard, wanted):
+    return 1 - edit_distance(heard, wanted) / len(wanted)
+
+
 def save_transcript(**entry):
     now = datetime.now(timezone.utc)
     line = json.dumps({"time": now.isoformat(timespec="milliseconds"), **entry}, ensure_ascii=False)
@@ -91,11 +110,51 @@ class Clip:
     phrase: str
     words: list[str]
     path: str
+    level: str
+
+    def __post_init__(self):
+        self.sound = "".join(map(to_sound, self.words))
+        self.by_word = self.level == EXACT or ANY_WORD in self.words
+
+    def find(self, words, sounds):
+        """Yields (first word, word after the last one, similarity) for every place where the phrase was said."""
+        if self.by_word:
+            size = len(self.words)
+            for i in range(len(words) - size + 1):
+                if all(map(matches, words[i : i + size], self.words)):
+                    yield i, i + size, 1.0
+            return
+        for i in range(len(words)):
+            best, heard = (0.0, 0), ""
+            for end in range(i + 1, len(words) + 1):
+                heard += sounds[end - 1]
+                if len(heard) > 1.5 * len(self.sound):
+                    break
+                best = max(best, (similarity(heard, self.sound), -end))
+            if best[0] >= LEVELS[self.level]:
+                yield i, -best[1], best[0]
+
+
+def find_clips(clips, words):
+    """Exact matches first, then the longest: "nicht witzig" has to win over "witzig"."""
+    sounds = [to_sound(word) for word in words]
+    found = [(clip, *place) for clip in clips for place in clip.find(words, sounds)]
+    return sorted(found, key=lambda each: (each[3] < 1, -each[3] * len(each[0].sound)))
+
+
+def to_entries(content):
+    """Entries outside of a level count as DEFAULT."""
+    for key, value in content.items():
+        if isinstance(value, dict):
+            yield from ((key, phrase, path) for phrase, path in value.items())
+        else:
+            yield DEFAULT, key, value
 
 
 class Config:
     def __init__(self):
         self.clips = []
+        self.hints = []
         self.mtime = None
 
     def refresh(self):
@@ -104,21 +163,24 @@ class Config:
             if mtime == self.mtime:
                 return
             self.mtime = mtime
-            entries = json.loads(CONFIG.read_text(encoding="utf-8")).items()
+            entries = list(to_entries(json.loads(CONFIG.read_text(encoding="utf-8"))))
         except (OSError, ValueError, AttributeError) as error:
             log(f"⚠ clips.json nicht lesbar, alte Einträge bleiben aktiv: {error}")
             return
         clips = []
-        for phrase, path in entries:
+        for level, phrase, path in entries:
             words = to_pattern(phrase)
-            if not set(words) - {ANY_WORD} or not isinstance(path, str):
+            if level not in LEVELS:
+                log(f'⚠ unbekannte Stufe "{level}" bei "{phrase}", möglich sind: {", ".join(LEVELS)}')
+            elif not set(words) - {ANY_WORD} or not isinstance(path, str):
                 log(f'⚠ ungültiger Eintrag: "{phrase}"')
             elif not (CLIP_ROOT / path).is_file():
                 log(f'⚠ Clip für "{phrase}" fehlt: {path}')
             else:
-                clips.append(Clip(phrase, words, path))
-        self.clips = sorted(clips, key=lambda clip: -len(clip.words))
-        names = ", ".join(f'"{clip.phrase}"' for clip in self.clips)
+                clips.append(Clip(phrase, words, path, level))
+        self.clips = clips
+        self.hints = [clip.phrase for clip in clips if ANY_WORD not in clip.words][:MAX_HINTS]
+        names = ", ".join(f'"{clip.phrase}" ({clip.level})' for clip in self.clips)
         log(f"{len(self.clips)} Auslöser: {names}")
 
 
@@ -254,27 +316,25 @@ class Listener:
     def _decode(self, asr, final):
         self.undecoded = 0
         start = self.end - len(self.audio) // SAMPLE_BYTES
-        result = asr.run(self.audio, timestamps="word")
+        result = asr.run(self.audio, timestamps="word", vocabulary=self.config.hints or None)
         self.text = result.text.strip()
         spoken = [(word, start + w.t0_ms * RATE // 1000) for w in result.words for word in to_words(w.text)]
 
         current = set()
-        for clip in self.config.clips:
-            size = len(clip.words)
-            for i in range(len(spoken) - size + 1):
-                heard = [word for word, _ in spoken[i : i + size]]
-                if spoken[i][1] < self.ignore_before or not all(map(matches, heard, clip.words)):
-                    continue
-                current.add(clip.phrase)
-                # The newest word is often a wrong guess while it is still being spoken, so it has to show up twice.
-                settled = final or i + size < len(spoken) or clip.phrase in self.previous
-                if not settled or self.player.muted:
-                    continue
-                said = " ".join(heard)
-                log(f'[{self.label}] ▶ "{clip.phrase}" (gehört: "{said}") → {clip.path}')
-                self.fired.append({"phrase": clip.phrase, "heard": said})
-                self.player.play(clip)
-                self.ignore_before = self.end
+        words = [word for word, _ in spoken]
+        for clip, first, after, score in find_clips(self.config.clips, words):
+            if spoken[first][1] < self.ignore_before:
+                continue
+            current.add(clip.phrase)
+            # The newest word is often a wrong guess while it is still being spoken, so it has to show up twice.
+            settled = final or after < len(spoken) or clip.phrase in self.previous
+            if not settled or self.player.muted:
+                continue
+            said = " ".join(words[first:after])
+            log(f'[{self.label}] ▶ "{clip.phrase}" (gehört: "{said}", {score:.0%}) → {clip.path}')
+            self.fired.append({"phrase": clip.phrase, "heard": said, "score": round(score, 2)})
+            self.player.play(clip)
+            self.ignore_before = self.end
         self.previous = current
 
 

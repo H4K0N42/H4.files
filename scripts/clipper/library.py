@@ -114,7 +114,10 @@ def key(phrase):
 def check_triggers(phrases):
     if not phrases:
         return
-    known = {tuple(key(phrase)): path for phrase, path in json.loads(TRIGGERS.read_text(encoding="utf-8")).items()}
+    known = {}
+    for level, value in json.loads(TRIGGERS.read_text(encoding="utf-8")).items():
+        entries = value if isinstance(value, dict) else {level: value}
+        known.update({tuple(key(phrase)): path for phrase, path in entries.items()})
     for phrase in phrases:
         words = tuple(key(phrase))
         if not words:
@@ -127,7 +130,10 @@ def add_triggers(phrases, clip):
     if not phrases:
         return
     entries = json.loads(TRIGGERS.read_text(encoding="utf-8"))
-    entries.update({phrase: str(clip.relative_to(ROOT)) for phrase in phrases})
+    for phrase in phrases:
+        # Single words sound like too many others.
+        level = "genau" if len(key(phrase)) == 1 else "normal"
+        entries.setdefault(level, {})[phrase] = str(clip.relative_to(ROOT))
     draft = TRIGGERS.with_name(".clips.json.new")
     draft.write_text(json.dumps(entries, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(draft, TRIGGERS)

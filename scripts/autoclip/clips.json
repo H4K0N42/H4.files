@@ -1,16 +1,21 @@
 {
-  "bist du slow": "freunde/niklas/hää bist du slow.mp3",
-  "bist du slov": "freunde/niklas/hää bist du slow.mp3",
-  "this is law": "freunde/niklas/hää bist du slow.mp3",
-  "is * slow": "freunde/niklas/hää bist du slow.mp3",
-  "ist * slow": "freunde/niklas/hää bist du slow.mp3",
-  "asozial": "streamer/huebi/das ist asozial.mp3",
-  "nicht witzig": "streamer/huebi/nein bin ich nicht witzig.mp3",
-  "witzig": "streamer/huebi/finde ich witzig.mp3",
-  "exakt": "freunde/enis/exakt.mp3",
-  "smart": "freunde/enis/voll smart.mp3",
-  "verstehe ich nicht": "freunde/enis/versteh ich nicht.mp3",
-  "versteh ich nicht": "freunde/enis/versteh ich nicht.mp3",
-  "applaus": "0cue/ein großen applaus.mp3",
-  "trinkpause": "streamer/trymacs/ja kleine trinkpause.mp3"
+  "genau": {
+    "this is law": "freunde/niklas/hää bist du slow.mp3",
+    "is * slow": "freunde/niklas/hää bist du slow.mp3",
+    "ist * slow": "freunde/niklas/hää bist du slow.mp3",
+    "nicht witzig": "streamer/huebi/nein bin ich nicht witzig.mp3",
+    "witzig": "streamer/huebi/finde ich witzig.mp3",
+    "exakt": "freunde/enis/exakt.mp3",
+    "smart": "freunde/enis/voll smart.mp3",
+    "verstehe ich nicht": "freunde/enis/versteh ich nicht.mp3",
+    "versteh ich nicht": "freunde/enis/versteh ich nicht.mp3"
+  },
+  "normal": {
+    "asozial": "streamer/huebi/das ist asozial.mp3"
+  },
+  "locker": {
+    "bist du slow": "freunde/niklas/hää bist du slow.mp3",
+    "applaus": "0cue/ein großen applaus.mp3",
+    "trinkpause": "streamer/trymacs/ja kleine trinkpause.mp3"
+  }
 }
