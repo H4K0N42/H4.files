@@ -13,6 +13,8 @@ from audio import ENV_RATE, TRACK_NAMES, audible, heard, spans, without
 TRACK_COLORS = [QColor(c) for c in ("#c8c8cc", "#4ade9c", "#7d9bff", "#fbbf5c")]
 ACCENT = QColor(style.PRIMARY)
 CLIP_POINT = QColor(style.ERROR)
+SUGGESTED = QColor(style.SUGGESTED)
+SUGGESTED_TEXT = QColor(192, 132, 252, 60)
 CUT = QColor(239, 68, 68, 110)
 UNUSED = QColor("#44454c")
 SUBTRACTED = QColor("#8f4a4a")
@@ -350,6 +352,10 @@ class Timeline(QWidget):
         if self.painting:
             self._paint_switch(painter)
 
+        for suggestion in self.session.suggestions or []:
+            left, right = self.x(suggestion.start), self.x(suggestion.end)
+            painter.fillRect(QRectF(left, 0, max(3, right - left), 4), SUGGESTED)
+
         painter.setPen(QPen(CLIP_POINT, 2))
         for _, moment in self.session.clips:
             painter.drawLine(QPointF(self.x(moment) - 1, 0), QPointF(self.x(moment) - 1, bottom))
@@ -445,6 +451,7 @@ class Transcript(QTextEdit):
         self.current = None
         self.pressed = None
         self.passages = []
+        self.suggestions = []
         self.muted = set()
         self.session = None
         self.top = None
@@ -463,7 +470,7 @@ class Transcript(QTextEdit):
             index = bisect.bisect_left(self.starts, self.cursorForPosition(QPoint(0, 4)).position())
             self.top = self.words[min(index, len(self.words) - 1)][2][1]
         self.words, self.starts, self.current = [], [], None
-        self.passages = session.passages
+        self.passages, self.suggestions = session.passages, session.suggestions or []
         self.clear()
         cursor = QTextCursor(self.document())
         marks = list(session.clips)
@@ -493,7 +500,7 @@ class Transcript(QTextEdit):
 
         def write_marks(until):
             while marks and marks[0][1] <= until:
-                write(f"Geclippt um {clock(session, marks.pop(0)[1])}\n", CLIP_POINT, True)
+                write(f"Clipped at {clock(session, marks.pop(0)[1])}\n", CLIP_POINT, True)
 
         self.muted = session.muted_words(session.enabled)
         sources = {track: session.sources(track) for track in heard(session.enabled)}
@@ -553,6 +560,8 @@ class Transcript(QTextEdit):
                 color = QColor(ACCENT)
                 color.setAlpha(min(120 + 60 * (used - 1), 240))
                 mark(i, color)
+            elif any(s.covers(middle) for s in self.suggestions):
+                mark(i, SUGGESTED_TEXT)
         if self.current is not None:
             mark(self.current, QColor("#ffffff"))
             extra[-1].format.setForeground(QColor("#000000"))

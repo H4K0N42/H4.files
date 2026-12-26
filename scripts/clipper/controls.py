@@ -22,6 +22,7 @@ import style
 from widgets import AXIS, track_color
 
 SUBTITLE = Qt.ItemDataRole.UserRole
+ROW_HEIGHT = 58
 
 
 def button(text, action, kind="", tip=""):
@@ -97,7 +98,7 @@ class FlowRow(QWidget):
 
 class ClipDelegate(QStyledItemDelegate):
     def sizeHint(self, option, index):
-        return QSize(0, 58)
+        return QSize(0, ROW_HEIGHT)
 
     def paint(self, painter, option, index):
         painter.save()
@@ -137,6 +138,10 @@ class ClipList(QListWidget):
         self.insertItem(i, QListWidgetItem())
         if self.count() == 1:
             self.setCurrentRow(0)
+
+    @property
+    def rows(self):
+        return max(1, self.viewport().height() // ROW_HEIGHT)
 
     def describe(self, i, title, subtitle):
         self.item(i).setText(title)
@@ -180,7 +185,7 @@ class TrackButtons(QWidget):
                 self.buttons.append(made)
         self.enabled = set(enabled)
         for i, made in enumerate(self.buttons):
-            silent = session.envelopes[i].max() < 0.003
+            silent = session.envelopes[i].max() < audio.SILENCE
             minus = i > 0 and -i in enabled
             made.setChecked(i in enabled)
             made.setProperty("minus", minus)
@@ -188,20 +193,20 @@ class TrackButtons(QWidget):
             made.style().polish(made)
             name = session.names[i]
             if minus:
-                made.setText(f"ohne {name}")
-                made.setToolTip(f"{name} wird aus „Alles“ herausgerechnet. Nochmal klicken nimmt es zurück")
+                made.setText(f"no {name}")
+                made.setToolTip(f"{name} is being removed from “All”. Click again to bring it back")
             else:
                 made.setText(name)
-                made.setToolTip("Auf dieser Spur ist nichts zu hören" if silent else self._hint(i, name))
+                made.setToolTip("There is nothing to hear on this track" if silent else self._hint(i, name))
 
     def _hint(self, i, name):
         if self.names != audio.TRACK_NAMES or i == 0:
-            return "Spur an- oder ausschalten"
+            return "Turn this track on or off"
         if self._subtracting():
-            return f"{name} auch aus „Alles“ herausrechnen"
+            return f"Remove {name} from “All” as well"
         if 0 in self.enabled:
-            return f"{name} aus „Alles“ herausrechnen. Nur {name} hören: erst „Alles“ ausschalten"
-        return "Spur an- oder ausschalten"
+            return f"Remove {name} from “All”. To hear only {name}, turn off “All” first"
+        return "Turn this track on or off"
 
     def _subtracting(self):
         return any(track < 0 for track in self.enabled)
@@ -212,7 +217,7 @@ class TrackButtons(QWidget):
         elif i == 0:
             chosen = set() if self.enabled == {0} else {0}
         elif 0 in self.enabled:
-            # "Alles" already contains the other tracks, so they can only be taken out of it.
+            # "All" already contains the other tracks, so they can only be taken out of it.
             chosen = self.enabled ^ {-i}
         else:
             chosen = self.enabled ^ {i}
@@ -223,7 +228,7 @@ class FolderInput(QLineEdit):
     cancelled = Signal()
 
     def __init__(self):
-        super().__init__(objectName="chipInput", placeholderText="Neuer Ordner")
+        super().__init__(objectName="chipInput", placeholderText="New folder")
         self.setFixedWidth(170)
 
     def event(self, event):
@@ -320,7 +325,7 @@ class FolderPicker(QWidget):
             )
             buttons.append(chip)
             level.flow.addWidget(chip)
-        add = button("+ Neu", lambda: self._open_entry(depth, parent, add, field), "chipAdd", "Neuen Ordner anlegen")
+        add = button("+ New", lambda: self._open_entry(depth, parent, add, field), "chipAdd", "Create a new folder")
         field = FolderInput()
         field.hide()
         field.returnPressed.connect(self.finish)
@@ -389,7 +394,7 @@ class RecentFolders(QWidget):
         super().__init__()
         self.box = QVBoxLayout(self, spacing=6)
         self.box.setContentsMargins(0, 0, 0, 0)
-        self.box.addWidget(QLabel("Zuletzt benutzt", objectName="section"))
+        self.box.addWidget(QLabel("Recently used", objectName="section"))
         self.row = None
 
     def refresh(self):
@@ -429,12 +434,12 @@ class FoundClips(QWidget):
         super().__init__()
         box = QVBoxLayout(self, spacing=2)
         box.setContentsMargins(0, 0, 0, 0)
-        self.heading = QLabel("Hast du schon", objectName="section")
+        self.heading = QLabel("You already have", objectName="section")
         box.addWidget(self.heading)
         self.paths = []
         self.rows = []
         for i in range(rows):
-            made = button("", lambda i=i: self.clicked.emit(self.paths[i]), "small", "Anklicken zum Anhören")
+            made = button("", lambda i=i: self.clicked.emit(self.paths[i]), "small", "Click to listen")
             folder = QLabel(objectName="hint", textFormat=Qt.TextFormat.PlainText)
             row = QHBoxLayout(spacing=10)
             row.addWidget(made)
@@ -453,7 +458,7 @@ class FoundClips(QWidget):
             if i < len(paths):
                 name = paths[i].stem
                 made.setText(name if len(name) <= 44 else name[:43] + "…")
-                folder.setText(folder_name(paths[i]) + ("  ·  gleicher Ton" if paths[i] in same else ""))
+                folder.setText(folder_name(paths[i]) + ("  ·  same sound" if paths[i] in same else ""))
 
 
 class SelectionBar(QFrame):
@@ -470,9 +475,9 @@ class SelectionBar(QFrame):
         self.title = ElidedLabel(textFormat=Qt.TextFormat.PlainText)
         self.title.setMinimumWidth(200)
         self.length = QLabel(objectName="hint")
-        self.listen_button = button("Anhören", self.listened.emit, "small")
-        self.remove_button = button("Entfernen", self.removed.emit, "small")
-        self.match_label = QLabel("Hast du vielleicht schon", objectName="hint")
+        self.listen_button = button("Listen", self.listened.emit, "small")
+        self.remove_button = button("Remove", self.removed.emit, "small")
+        self.match_label = QLabel("You may already have", objectName="hint")
         self.match_box = QHBoxLayout(spacing=6)
         row = QHBoxLayout(self, spacing=10)
         row.setContentsMargins(20, 8, 10, 8)
@@ -487,7 +492,7 @@ class SelectionBar(QFrame):
 
     def show_passage(self, title, length=""):
         chosen = title is not None
-        self.title.setText((title or "Ohne Text") if chosen else "Markiere im Text, was du als Clip haben willst.")
+        self.title.setText((title or "No text") if chosen else "Select the words you want as a clip in the text.")
         self.title.setToolTip(title or "")
         self.length.setText(length)
         for widget in (self.length, self.listen_button, self.remove_button):
@@ -501,8 +506,8 @@ class SelectionBar(QFrame):
         self.match_label.setVisible(bool(matches))
         for ratio, path in matches:
             name = path.stem if len(path.stem) <= 26 else path.stem[:25] + "…"
-            likeness = "gleicher Ton" if ratio is None else f"{ratio:.0%}".replace("%", " %")
-            tip = f"{path.stem}\n{folder_name(path)}\nAnklicken zum Anhören"
+            likeness = "same sound" if ratio is None else f"{ratio:.0%}"
+            tip = f"{path.stem}\n{folder_name(path)}\nClick to listen"
             self.match_box.addWidget(
                 button(f"{name}  {likeness}", lambda path=path: self.match_clicked.emit(path), "chip", tip)
             )
@@ -523,6 +528,57 @@ class SelectionBar(QFrame):
         self._fit()
 
 
+class SuggestionBar(QFrame):
+    """Always there as well, since suggestions arrive while the text is being read."""
+
+    chosen = Signal(int)
+    retried = Signal()
+
+    def __init__(self):
+        super().__init__(objectName="card")
+        self.setFixedHeight(50)
+        self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
+        self.label = ElidedLabel(objectName="hint", textFormat=Qt.TextFormat.PlainText)
+        self.retry_button = button("Try again", self.retried.emit, "small")
+        self.chips = QHBoxLayout(spacing=6)
+        row = QHBoxLayout(self, spacing=10)
+        row.setContentsMargins(20, 6, 10, 6)
+        row.addLayout(self.chips)
+        row.addWidget(self.label, 1)
+        row.addWidget(self.retry_button)
+        self.show_suggestions(None)
+
+    def show_suggestions(self, suggestions, error=""):
+        """None means that they are still on their way."""
+        while item := self.chips.takeAt(0):
+            item.widget().hide()
+            item.widget().deleteLater()
+        for i, suggestion in enumerate(suggestions or []):
+            title = suggestion.title if len(suggestion.title) <= 34 else suggestion.title[:33] + "…"
+            tip = f"{suggestion.title}\n{suggestion.reason}\nKey {i + 1}"
+            self.chips.addWidget(button(title, lambda i=i: self.chosen.emit(i), "suggestion", tip))
+        self.retry_button.setVisible(bool(error))
+        if error:
+            self.label.setText(f"No suggestions: {error}")
+        elif suggestions:
+            self.label.setText("")
+        else:
+            self.label.setText("Looking for good passages …" if suggestions is None else "Nothing stood out here")
+        self.label.setToolTip(error)
+        self._fit()
+
+    def _fit(self):
+        chips = [self.chips.itemAt(i).widget() for i in range(self.chips.count())]
+        for chip in chips:
+            chip.show()
+        while chips and self.layout().totalMinimumSize().width() > self.width():
+            chips.pop().hide()
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self._fit()
+
+
 class Toast(QFrame):
     def __init__(self, parent):
         super().__init__(parent, objectName="toast")
@@ -530,7 +586,7 @@ class Toast(QFrame):
         row = QHBoxLayout(self, spacing=18)
         row.setContentsMargins(20, 14, 14, 14)
         self.text = QLabel()
-        self.undo_button = button("Rückgängig", self._undo, tip="Strg+Z")
+        self.undo_button = button("Undo", self._undo, tip="Ctrl+Z")
         row.addWidget(self.text)
         row.addWidget(self.undo_button)
         self.action = None

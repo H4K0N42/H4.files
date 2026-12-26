@@ -16,6 +16,7 @@ PRIMARY = "#3f6bf0"
 PRIMARY_HOVER = "#5a81f5"
 ERROR = "#f87171"
 KEEP = "#f0b429"
+SUGGESTED = "#c084fc"
 
 SHEET = f"""
 QWidget {{ background: transparent; color: {TEXT}; }}
@@ -56,6 +57,11 @@ QPushButton#small:hover {{ background: {HOVER}; color: {TEXT}; }}
 QPushButton#chip, QPushButton#chipAdd {{ background: transparent; min-height: 30px; border-radius: 15px; color: {MUTED}; font-size: 13px; }}
 QPushButton#chip:hover, QPushButton#chipAdd:hover {{ background: {RAISED}; color: {TEXT}; }}
 QPushButton#chipAdd {{ border: 1px dashed {FAINT}; }}
+QPushButton#suggestion {{
+  background: transparent; border-color: #5b3f7a; color: {SUGGESTED};
+  min-height: 28px; border-radius: 14px; font-size: 13px;
+}}
+QPushButton#suggestion:hover {{ background: #22172e; }}
 QPushButton#chip:checked {{ background: {PRIMARY}; border-color: {PRIMARY}; color: white; }}
 
 QLineEdit {{

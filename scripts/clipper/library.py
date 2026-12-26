@@ -31,7 +31,7 @@ def count_sounds(folder):
 def new_folder(parent, name):
     name = file_name(name)
     if not name:
-        raise ValueError("Der Ordner braucht einen Namen.")
+        raise ValueError("The folder needs a name.")
     for folder in subfolders(parent):
         if folder.name.lower() == name.lower():
             return folder
@@ -39,7 +39,7 @@ def new_folder(parent, name):
     try:
         folder.mkdir()
     except FileExistsError:
-        raise ValueError(f"„{name}“ gibt es dort schon.") from None
+        raise ValueError(f"“{name}” already exists there.") from None
     return folder
 
 
@@ -118,9 +118,9 @@ def check_triggers(phrases):
     for phrase in phrases:
         words = tuple(key(phrase))
         if not words:
-            raise ValueError(f"„{phrase}“ enthält kein Wort.")
+            raise ValueError(f"“{phrase}” contains no word.")
         if words in known:
-            raise ValueError(f"„{phrase}“ spielt schon „{known[words]}“ ab.")
+            raise ValueError(f"“{phrase}” already plays “{known[words]}”.")
 
 
 def add_triggers(phrases, clip):
@@ -136,7 +136,7 @@ def add_triggers(phrases, clip):
 def save(sound, folder, name, phrases):
     name = file_name(name)
     if not name:
-        raise ValueError("Der Clip braucht einen Namen.")
+        raise ValueError("The clip needs a name.")
     check_triggers(phrases)
     with tempfile.TemporaryDirectory(prefix="clipper-") as temporary:
         encoded = Path(temporary) / "clip.mp3"

@@ -23,7 +23,7 @@ move_when_saved() {
     done
     sleep 0.25
   done
-  notify-send 'Clipper' 'Kein neuer Clip gefunden'
+  notify-send 'Clipper' 'No new clip found'
 }
 
 move_when_saved 9>"$XDG_RUNTIME_DIR/clipper-capture.lock" </dev/null &>/dev/null &

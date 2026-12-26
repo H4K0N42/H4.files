@@ -29,10 +29,12 @@ from PySide6.QtWidgets import (
 )
 
 import audio
+import cache
 import library
 import sounds
 import style
-from controls import ClipList, ElidedLabel, FolderPicker, FoundClips, RecentFolders, SelectionBar, Toast, TrackButtons, button
+import suggest
+from controls import ClipList, ElidedLabel, FolderPicker, FoundClips, RecentFolders, SelectionBar, SuggestionBar, Toast, TrackButtons, button
 from corrections import Corrections
 from widgets import Timeline, TimelineScroll, Transcript, clock, to_lines
 
@@ -40,16 +42,15 @@ CLIPS = Path.home() / "Videos/Clips"
 QUEUE = Path(os.environ.get("CLIPPER_QUEUE") or Path.home() / "Videos/Clips_Queue")
 VISIBLE_SECONDS = 30
 ENDING_SECONDS = 20
-CLIPS_AHEAD = 10
 CONTEXT_SECONDS = 5
 TAIL_SECONDS = 1.5
 FOUND_CLIPS = 5
 RIM_SECONDS = 0.1
 FADE_SECONDS = 0.2
 PADDING = 0.15
-PICK_GUIDE = "Text markieren, um eine Stelle auszuwählen. Wort anklicken, um ab dort zu hören."
-ADJUST_GUIDE = "Klicken spielt ab dort. Ränder ziehen verschiebt sie. Links über eine Spur ziehen: dort an oder aus. Rechts ziehen: raus."
-CUT_GUIDE = "Rote Ränder lassen sich ziehen. Mit rechts über Rot ziehen holt das Stück zurück, Rechtsklick alles."
+PICK_GUIDE = "Select text to choose a passage. Click a word to listen from there."
+ADJUST_GUIDE = "Click to play from there. Drag the edges to move them. Left-drag over a track: on or off there. Right-drag: cut out."
+CUT_GUIDE = "Drag the red edges to move them. Right-drag over red brings that piece back, right-click all of it."
 
 
 @dataclass
@@ -226,6 +227,7 @@ class Window(QWidget):
         self.measuring = False
         self.unwritten = {}
         self.writing = None
+        self.suggesting = None
         self.passage = None
         self.sound = None
         self.render_id = 0
@@ -251,6 +253,7 @@ class Window(QWidget):
             ("Delete", self._delete),
             ("Right", self._next_clip),
             ("Left", lambda: self._next_clip(-1)),
+            *((str(i + 1), partial(self._pick_suggestion, i)) for i in range(suggest.MOST)),
         ):
             QShortcut(QKeySequence(keys), self, partial(self._on_select_page, action), autoRepeat=False)
         QShortcut(QKeySequence("Ctrl+Z"), self, lambda: self._undo(True))
@@ -265,6 +268,7 @@ class Window(QWidget):
         self.queue_timer = QTimer(self, interval=1000)
         self.queue_timer.timeout.connect(self._scan)
         self.queue_timer.start()
+        cache.prune(QUEUE.glob("*.mp4"))
         self._scan()
 
     def _build(self):
@@ -312,11 +316,11 @@ class Window(QWidget):
         main.setContentsMargins(24, 18, 24, 24)
 
         self.title = QLabel(objectName="title")
-        self.video_button = button("Video ansehen", self._show_video, "quiet")
-        self.next_clip_button = button("Nächster Clip", self._next_clip, tip="Pfeiltasten: nächster und voriger Clip")
-        self.keep_button = button("Video behalten", self._keep, "keep", "Verschiebt das Video zurück nach Videos/Clips")
-        self.delete_button = button("Löschen", self._delete, "danger", "Entf: verschiebt das Video in den Papierkorb")
-        self.next_button = button("Weiter", self._begin, "main", "Enter oder Strg+S")
+        self.video_button = button("Watch video", self._show_video, "quiet")
+        self.next_clip_button = button("Next clip", self._next_clip, tip="Arrow keys: next and previous clip")
+        self.keep_button = button("Keep video", self._keep, "keep", "Moves the video back to Videos/Clips")
+        self.delete_button = button("Delete", self._delete, "danger", "Del: moves the video to the trash")
+        self.next_button = button("Continue", self._begin, "main", "Enter or Ctrl+S")
         self.next_button.setFixedWidth(130)
         header = QHBoxLayout(spacing=8)
         header.addWidget(self.title)
@@ -340,27 +344,27 @@ class Window(QWidget):
         self.timeline.restored.connect(self._restore)
         self.timeline.recut.connect(self._recut)
         self.timeline.painted.connect(self._switch_track)
-        self.space_button = button("Abspielen", self._space, tip="Leertaste")
+        self.space_button = button("Play", self._space, tip="Space")
         self.space_button.setFixedWidth(104)
         self.guide = ElidedLabel(objectName="hint")
         self.tempo = QSlider(Qt.Orientation.Horizontal, minimum=4, maximum=12, singleStep=1, pageStep=4)
         self.tempo.setFixedWidth(100)
         self.tempo.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.tempo.setToolTip("Nur zum Durchhören. Eine markierte Stelle läuft immer in normalem Tempo.")
+        self.tempo.setToolTip("Only for listening through. A selected passage always plays at normal speed.")
         self.tempo_label = QLabel(objectName="hint")
         self.tempo_label.setFixedWidth(88)
         self.tempo.valueChanged.connect(self._tempo_changed)
         self.tempo.setValue(int(self.settings.value("tempo", 4)))
         self._tempo_changed(self.tempo.value())
-        self.undo_button = button("Rückgängig", lambda: self._undo(True), "quiet", "Strg+Z")
-        self.redo_button = button("Wiederholen", lambda: self._undo(False), "quiet", "Strg+Y")
+        self.undo_button = button("Undo", lambda: self._undo(True), "quiet", "Ctrl+Z")
+        self.redo_button = button("Redo", lambda: self._undo(False), "quiet", "Ctrl+Y")
         tools = [
             self.undo_button,
             self.redo_button,
             self.tempo_label,
             self.tempo,
-            button("Letzte 30 s", lambda: self._zoom(False), "quiet"),
-            button("Ganzer Clip", lambda: self._zoom(True), "quiet"),
+            button("Last 30 s", lambda: self._zoom(False), "quiet"),
+            button("Whole clip", lambda: self._zoom(True), "quiet"),
         ]
         main.addWidget(self._wave_card(self.track_buttons, self.timeline, self.space_button, self.guide, tools))
 
@@ -369,6 +373,10 @@ class Window(QWidget):
         self.selection.removed.connect(self._remove_passage)
         self.selection.match_clicked.connect(self._play_file)
         main.addWidget(self.selection)
+        self.suggestions = SuggestionBar()
+        self.suggestions.chosen.connect(self._pick_suggestion)
+        self.suggestions.retried.connect(self._retry_suggestions)
+        main.addWidget(self.suggestions)
 
         card = QFrame(objectName="card")
         inner = QVBoxLayout(card)
@@ -404,13 +412,13 @@ class Window(QWidget):
         page = QWidget()
         box = QVBoxLayout(page, spacing=14)
         box.setContentsMargins(24, 18, 24, 24)
-        self.back_button = button("Zurück", self._leave_edit)
+        self.back_button = button("Back", self._leave_edit)
         header = QHBoxLayout(spacing=14)
         header.addWidget(self.back_button)
-        header.addWidget(QLabel("Clip bearbeiten", objectName="title"))
+        header.addWidget(QLabel("Edit clip", objectName="title"))
         header.addStretch()
-        self.finish_button = button("Speichern und Video löschen", self._save_and_delete, "danger", "Strg+Umschalt+S")
-        self.top_save_button = button("Speichern", self._save, "main", "Enter oder Strg+S")
+        self.finish_button = button("Save and delete video", self._save_and_delete, "danger", "Ctrl+Shift+S")
+        self.top_save_button = button("Save", self._save, "main", "Enter or Ctrl+S")
         self.top_save_button.setFixedWidth(130)
         header.addWidget(self.finish_button)
         header.addWidget(self.top_save_button)
@@ -425,19 +433,19 @@ class Window(QWidget):
         self.edit_timeline.restored.connect(self._edit_restore)
         self.edit_timeline.recut.connect(self._edit_recut)
         self.edit_timeline.painted.connect(self._edit_switch_track)
-        self.play_button = button("Anhören", self._play_result, tip="Leertaste")
+        self.play_button = button("Listen", self._play_result, tip="Space")
         self.play_button.setFixedWidth(104)
         self.fade = QSlider(Qt.Orientation.Horizontal, minimum=0, maximum=100, singleStep=5, pageStep=10)
         self.fade.setFixedWidth(120)
         self.fade.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.fade.setToolTip("Nach einer Pause wird der Fade automatisch kürzer, damit das erste Wort laut bleibt")
+        self.fade.setToolTip("After a pause the fade gets shorter by itself, so that the first word stays loud")
         self.fade_label = QLabel(objectName="hint")
         self.fade_label.setFixedWidth(84)
-        self.fade.valueChanged.connect(lambda value: self.fade_label.setText(f"Fade {value / 100:.2f} s".replace(".", ",")))
+        self.fade.valueChanged.connect(lambda value: self.fade_label.setText(f"Fade {value / 100:.2f} s"))
         self.fade.setValue(round(float(self.settings.value("fade", FADE_SECONDS)) * 100))
         self.fade.valueChanged.connect(self._fade_changed)
-        self.edit_undo = button("Rückgängig", lambda: self._undo(True), "quiet", "Strg+Z")
-        self.edit_redo = button("Wiederholen", lambda: self._undo(False), "quiet", "Strg+Y")
+        self.edit_undo = button("Undo", lambda: self._undo(True), "quiet", "Ctrl+Z")
+        self.edit_redo = button("Redo", lambda: self._undo(False), "quiet", "Ctrl+Y")
         self.edit_guide = ElidedLabel(ADJUST_GUIDE, objectName="hint")
         tools = [self.edit_undo, self.edit_redo, self.fade_label, self.fade]
         box.addWidget(self._wave_card(self.edit_tracks, self.edit_timeline, self.play_button, self.edit_guide, tools))
@@ -455,7 +463,7 @@ class Window(QWidget):
         self.folders = FolderPicker()
         self.folders.changed.connect(self._show_folder)
         self.folders.failed.connect(lambda message: QMessageBox.warning(self, "Clipper", message))
-        self.trigger = QLineEdit(placeholderText="Leer lassen, oder zum Beispiel: bist du slow, bist du slov")
+        self.trigger = QLineEdit(placeholderText="Leave empty, or for example: bist du slow, bist du slov")
         holder = QWidget()
         inner = QVBoxLayout(holder)
         inner.setContentsMargins(0, 0, 0, 0)
@@ -467,15 +475,15 @@ class Window(QWidget):
         form.addWidget(self.name)
         form.addWidget(self.learned)
         form.addSpacing(10)
-        form.addWidget(QLabel("Automatisch abspielen, wenn jemand sagt", objectName="section"))
+        form.addWidget(QLabel("Play automatically when someone says", objectName="section"))
         form.addWidget(self.trigger)
         form.addSpacing(14)
-        self.ok_button = button("Speichern", self._save, "main", "Enter oder Strg+S")
+        self.ok_button = button("Save", self._save, "main", "Enter or Ctrl+S")
         self.ok_button.setFixedSize(220, 42)
         self.error = QLabel(objectName="error", wordWrap=True)
         save_row = QHBoxLayout(spacing=14)
         save_row.addWidget(self.ok_button)
-        save_row.addWidget(QLabel("oder Enter", objectName="hint"))
+        save_row.addWidget(QLabel("or Enter", objectName="hint"))
         save_row.addWidget(self.error, 1)
         form.addLayout(save_row)
         form.addSpacing(14)
@@ -486,7 +494,7 @@ class Window(QWidget):
         self.name.textChanged.connect(self.search_timer.start)
         form.addWidget(self.found)
         form.addStretch()
-        self.nest_button = button("Unterordner anlegen", self.folders.nest, "small")
+        self.nest_button = button("Create subfolder", self.folders.nest, "small")
         self.nest_button.setStyleSheet("min-height: 18px; max-height: 18px; border: none;")
         folder_row = QHBoxLayout()
         folder_row.addWidget(self.folder_label, 1)
@@ -513,7 +521,7 @@ class Window(QWidget):
 
     def _show_folder(self):
         path = " / ".join(self.folders.target.relative_to(library.ROOT).parts)
-        self.folder_label.setText(f"Ordner: {path}")
+        self.folder_label.setText(f"Folder: {path}")
         self.nest_button.setVisible(self.folders.can_nest)
 
     def _describe(self, session):
@@ -523,13 +531,16 @@ class Window(QWidget):
         title = " + ".join(clock(session, moment) for _, moment in session.clips)
         day = datetime.fromtimestamp(session.start + session.duration).date()
         age = (datetime.now().date() - day).days
-        parts = [{0: "Heute", 1: "Gestern"}.get(age, f"{day:%d.%m.%Y}")]
+        parts = [{0: "Today", 1: "Yesterday"}.get(age, f"{day:%d.%m.%Y}")]
         if any(job[0] is session for job in self.transcribing):
-            parts.append("erkenne Text …")
+            parts.append("transcribing …")
         elif session.passages:
-            parts.append("Stelle markiert")
+            parts.append("passage selected")
+        elif session.suggestions:
+            count = len(session.suggestions)
+            parts.append(f"{count} suggestion{'s' if count > 1 else ''}")
         if session.saved:
-            parts.append(f"{session.saved} gespeichert")
+            parts.append(f"{session.saved} saved")
         self.clip_list.describe(i, title, " · ".join(parts))
         if session is self.session:
             self.title.setText(title)
@@ -554,7 +565,12 @@ class Window(QWidget):
             self.jobs.run(lambda: self._load(path, sessions), lambda r, e: self._loaded(path, r, e))
             self._show_status()
             self._show_empty()
-        elif not self.sessions:
+            return
+        for session in self.sessions:
+            if session.postponed:
+                session.postponed = False
+                self._transcribe_all(session)
+        if not self.sessions:
             self._show_empty()
 
     def _measured(self, spans, _):
@@ -564,15 +580,15 @@ class Window(QWidget):
         self._show_status()
 
     def _wanted(self, start, end):
-        """New clips are always loaded, older ones only a few at a time."""
+        """New clips are always loaded, older ones only until the list on the left is full."""
         if not self.session or end > self.session.start or any(s.covers(start) for s in self.sessions):
             return True
-        return len(self.sessions) - self.sessions.index(self.session) <= CLIPS_AHEAD
+        return len(self.sessions) - self.sessions.index(self.session) < self.clip_list.rows
 
     def _show_empty(self):
         busy = self.loading or self.measuring
-        self.empty_title.setText("Clip wird geladen …" if busy else "Alles fertig")
-        self.empty_hint.setText("" if busy else "Mit Strg+F8 kommt der nächste Clip hierher.")
+        self.empty_title.setText("Loading clip …" if busy else "All done")
+        self.empty_hint.setText("" if busy else "Press Ctrl+F8 to send the next clip here.")
 
     @staticmethod
     def _load(path, sessions):
@@ -584,7 +600,7 @@ class Window(QWidget):
         self.loading = False
         if error:
             self._show_status()
-            QMessageBox.warning(self, "Clipper", f"{path.name} lässt sich nicht öffnen und bleibt liegen.")
+            QMessageBox.warning(self, "Clipper", f"{path.name} cannot be opened and stays in the queue.")
             return
         session, extended = result
         since = 0.0
@@ -598,14 +614,30 @@ class Window(QWidget):
             vars(session).update(extended)
         else:
             session.history = History(session)
-            session.saved = 0
+            session.saved, session.postponed = 0, False
             self._add_session(session)
+        if not session.words:
+            cache.restore(session)
+            since = 0.0
         self._describe(session)
         if session is self.session:
             self._show_session()
-        for track in audio.heard(session.enabled) | set(session.words):
-            self._transcribe(session, track, since)
+        later = [] if extended or session.words else cache.later_clips(path)
+        session.postponed = any(clip.name in later for clip in self.waiting)
+        if not session.postponed:
+            self._transcribe_all(session, since)
         self._scan()
+
+    def _transcribe_all(self, session, since=0.0):
+        tracks = audio.heard(session.enabled) | set(session.words) | set(session.spoken_tracks)
+        for track in sorted(tracks, key=lambda track: track not in session.enabled):
+            if track not in session.words or since:
+                self._transcribe(session, track, since)
+        self._suggest_next()
+
+    def _store(self, session):
+        if session in self.sessions:
+            cache.store(session, {track for other, track in self.transcribing if other is session})
 
     def _add_session(self, session):
         newer = sum(other.start > session.start for other in self.sessions)
@@ -647,12 +679,13 @@ class Window(QWidget):
         self.track_buttons.show_tracks(self.session, self.session.enabled)
         self.transcript.show_session(self.session)
         self._show_passages()
+        self._show_suggestions()
         self._show_status()
 
     def _show_status(self):
         self.next_clip_button.setVisible(len(self.sessions) > 1)
         waiting = len(self.waiting) + self.loading
-        self.status.setText(f"{waiting} weitere in der Warteschlange" if waiting and self.sessions else "")
+        self.status.setText(f"{waiting} more in the queue" if waiting and self.sessions else "")
         for session in self.sessions:
             self._describe(session)
 
@@ -691,27 +724,91 @@ class Window(QWidget):
         """One at a time, since each run loads its own copy of the model into VRAM."""
         if self.writing or not self.unwritten:
             return
-        job = min(self.unwritten, key=lambda job: (job[0] is not self.session, self.sessions.index(job[0])))
+
+        def turn(job):
+            session, track = job
+            return session is not self.session, self.sessions.index(session), track not in session.enabled
+
+        job = min(self.unwritten, key=turn)
         session, track = self.writing = job
         since = self.unwritten.pop(job)
 
         def done(words, error):
             self.writing = None
-            if not error:
+            if error:
+                session.suggestion_error = "the text is missing"
+            else:
                 session.words[track] = words
             self._write_next()
-            if session is self.session:
+            self._suggest_next()
+            self._store(session)
+            if session is self.session and track in session.enabled:
                 self.transcript.show_session(session)
+            if session is self.session:
                 if self.active and any(track in tracks for _, _, tracks in self.active.zones):
                     self.active.words = self._words_inside(self.active)
                     if self.pages.currentIndex() == 0:
                         self._show_selection(self.active)
             self._show_status()
             if error:
-                self.status.setText(f"Transkription fehlgeschlagen: {error}")
+                self.status.setText(f"Transcription failed: {error}")
 
         self.jobs.run(lambda: session.transcribe(track, since), done)
         self._show_status()
+
+    def _suggest_next(self):
+        if self.suggesting:
+            return
+        busy = {session for session, _ in self.transcribing}
+        ready = [s for s in self.sessions if s not in busy and s.suggested_for < len(s.clips)]
+        ready = [s for s in ready if all(track in s.words for track in s.spoken_tracks)]
+        if not ready:
+            return
+        session = self.suggesting = min(ready, key=lambda s: s is not self.session)
+        session.suggested_for = len(session.clips)
+
+        def done(found, error):
+            self.suggesting = None
+            session.suggestions = [] if error else found
+            session.suggestion_error = str(error or "")
+            self._store(session)
+            self._suggest_next()
+            if session is self.session:
+                self._show_suggestions()
+            self._describe(session)
+
+        self.jobs.run(lambda: suggest.find(session), done)
+
+    def _show_suggestions(self):
+        self.suggestions.show_suggestions(self.session.suggestions, self.session.suggestion_error)
+        self.transcript.suggestions = self.session.suggestions or []
+        self.transcript.highlight()
+        self.timeline.update()
+
+    def _retry_suggestions(self):
+        for session in self.sessions:
+            if session.suggestion_error:
+                session.suggestions, session.suggestion_error, session.suggested_for = None, "", 0
+                for track in set(session.spoken_tracks) - set(session.words):
+                    self._transcribe(session, track)
+        self._show_suggestions()
+        self._suggest_next()
+
+    def _pick_suggestion(self, i):
+        if i >= len(self.session.suggestions or []):
+            return
+        chosen = self.session.suggestions[i]
+        enabled = self.session.enabled
+        if 0 not in enabled and not chosen.tracks <= enabled:
+            self._use_tracks(enabled | chosen.tracks)
+        words = [w for track in audio.heard(self.session.enabled) for w in self.session.words.get(track, [])]
+        words = [word for word in words if chosen.covers((word[1] + word[2]) / 2)]
+        if words:
+            self._pick_words(words)
+        else:
+            self._pick_range(chosen.start, chosen.end)
+        margin = max(CONTEXT_SECONDS, (VISIBLE_SECONDS - chosen.end + chosen.start) / 2)
+        self.timeline.set_view(chosen.start - margin, chosen.end + margin)
 
     def _enable(self, enabled):
         if enabled and self.session.passages:
@@ -750,7 +847,7 @@ class Window(QWidget):
 
     def _add_passage(self, start, end, words):
         if not self.session.enabled:
-            self.guide.setText("Erst links eine Spur einschalten.")
+            self.guide.setText("Turn on a track on the left first.")
             return
         passage = Passage(start, end, set(self.session.enabled), library.spoken_name(words).split())
         self.session.history.remember()
@@ -794,7 +891,7 @@ class Window(QWidget):
 
     def _show_selection(self, passage):
         title = self.corrections.apply(passage.words)[0]
-        self.selection.show_passage(title, f"{passage.length:.1f} s".replace(".", ","))
+        self.selection.show_passage(title, f"{passage.length:.1f} s")
         self.wanted = title
         if title == self.matches[0]:
             self._show_matches(passage)
@@ -816,12 +913,12 @@ class Window(QWidget):
         try:
             sound = audio.load(path)
         except subprocess.CalledProcessError:
-            self.status.setText(f"{path.name} lässt sich nicht abspielen")
+            self.status.setText(f"{path.name} cannot be played")
             return
         self.free = False
         self.player.play(sound, [])
         self.space_button.setText("Pause")
-        self.play_button.setText("Stopp")
+        self.play_button.setText("Stop")
 
     def _play_passage(self, passage, start=0):
         self._play_raw(max(start, passage.start), passage.end, passage.tracks, passage.cuts, passage.zones)
@@ -832,7 +929,7 @@ class Window(QWidget):
         self.player.play(sound, audio.kept(start, end, cuts), speed)
 
     def _tempo_changed(self, value):
-        self.tempo_label.setText(f"Tempo {value / 4:g}×".replace(".", ","))
+        self.tempo_label.setText(f"Speed {value / 4:g}×")
         self.settings.setValue("tempo", value)
         if self.player.playing and self.free:
             self.tempo_timer.start()
@@ -908,7 +1005,7 @@ class Window(QWidget):
         if touched:
             self._change(touched, lambda p: p.cut(start, end))
         else:
-            self.guide.setText("Zum Rausschneiden erst eine Stelle markieren.")
+            self.guide.setText("Select a passage first to cut something out.")
 
     def _restore(self, regions):
         if self.active:
@@ -979,8 +1076,8 @@ class Window(QWidget):
             self.position = moment
             self.transcript.follow(moment)
         timeline.update()
-        self.play_button.setText("Stopp" if self.player.playing else "Anhören")
-        self.space_button.setText("Pause" if self.player.playing else "Abspielen")
+        self.play_button.setText("Stop" if self.player.playing else "Listen")
+        self.space_button.setText("Pause" if self.player.playing else "Play")
 
     def _space(self):
         if self.player.playing:
@@ -1023,7 +1120,7 @@ class Window(QWidget):
         self.confirmed, self.resume_at = False, None
         name, used = self.corrections.apply(passage.words)
         self.name.setText(name)
-        self.learned.setText("Gelernt: " + ", ".join(f"{h} → {m} ({n}×)" for h, m, n in used))
+        self.learned.setText("Learned: " + ", ".join(f"{h} → {m} ({n}×)" for h, m, n in used))
         self.learned.setVisible(bool(used))
         self.name.setCursorPosition(0)
         self.trigger.clear()
@@ -1187,6 +1284,10 @@ class Window(QWidget):
                 return
             self.session.saved += 1
             self._learn(passage.words, name)
+            middle = (passage.start + passage.end) / 2
+            if self.session.suggestions:
+                self.session.suggestions = [s for s in self.session.suggestions if not s.covers(middle)]
+            self._store(self.session)
             self.session.passages = []
             self.matches = (None, [])
             self.session.history.clear()
@@ -1211,7 +1312,7 @@ class Window(QWidget):
         try:
             self.corrections.save()
         except OSError as error:
-            QMessageBox.warning(self, "Clipper", f"Gelernte Korrekturen nicht gespeichert: {error}")
+            QMessageBox.warning(self, "Clipper", f"Learned corrections were not saved: {error}")
 
     def _lock(self, locked):
         self.saving = locked
@@ -1225,14 +1326,14 @@ class Window(QWidget):
         for path, _ in session.clips:
             original, target = CLIPS / path.name, CLIPS / f"{path.stem.removesuffix(audio.KEPT)}{audio.KEPT}.mp4"
             if target.exists():
-                QMessageBox.warning(self, "Clipper", f"{target} gibt es schon, das Video bleibt in {QUEUE}.")
+                QMessageBox.warning(self, "Clipper", f"{target} already exists, the video stays in {QUEUE}.")
             elif path.exists():
                 if original.exists() and original.samefile(path):
                     original.unlink()
                 path.rename(target)
                 moved.append((target, path))
         if moved:
-            self.toast.offer("Video behalten", lambda: self._undelete(session, moved))
+            self.toast.offer("Keep video", lambda: self._undelete(session, moved))
         self._close_session()
 
     def _delete(self):
@@ -1246,10 +1347,10 @@ class Window(QWidget):
                     trashed.append((Path(linked.fileName()), original))
             if path.exists() and not file.moveToTrash():
                 self._untrash(trashed)
-                QMessageBox.warning(self, "Clipper", f"{path.name} ließ sich nicht in den Papierkorb verschieben.")
+                QMessageBox.warning(self, "Clipper", f"{path.name} could not be moved to the trash.")
                 return
             trashed.append((Path(file.fileName()), path))
-        self.toast.offer("Video gelöscht" if len(session.clips) == 1 else "Videos gelöscht", lambda: self._undelete(session, trashed))
+        self.toast.offer("Video deleted" if len(session.clips) == 1 else "Videos deleted", lambda: self._undelete(session, trashed))
         self._close_session()
 
     def _untrash(self, trashed):
@@ -1260,7 +1361,7 @@ class Window(QWidget):
 
     def _undelete(self, session, trashed):
         if self.saving:
-            self.toast.offer("Wird noch gespeichert", lambda: self._undelete(session, trashed))
+            self.toast.offer("Still saving", lambda: self._undelete(session, trashed))
             return
         self.seen.update(path for path, _ in session.clips)
         self._untrash(trashed)
@@ -1268,12 +1369,15 @@ class Window(QWidget):
         self.clip_list.setCurrentRow(self.sessions.index(session))
         self.unwritten.update(session.unwritten)
         self._write_next()
+        self._suggest_next()
+        self._store(session)
         self._show_status()
 
     def _close_session(self):
         self.player.stop()
         i = self.sessions.index(self.session)
         session = self.sessions.pop(i)
+        cache.forget(session)
         session.unwritten = {job: self.unwritten.pop(job) for job in list(self.unwritten) if job[0] is session}
         self.seen.difference_update(path for path, _ in session.clips)
         self.clip_list.blockSignals(True)

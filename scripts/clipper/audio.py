@@ -12,7 +12,7 @@ import numpy as np
 RATE = 48000
 ENV_RATE = 100
 ENV_STEP = RATE // ENV_RATE
-TRACK_NAMES = ["Alles", "Spiel", "Discord", "Mikro"]
+TRACK_NAMES = ["All", "Game", "Discord", "Mic"]
 GAME, DISCORD, MICROPHONE = 1, 2, 3
 # Decoded tracks can exceed full scale, so they are stored quieter.
 HEADROOM = 0.5
@@ -21,6 +21,7 @@ KEPT = "_behalten"
 LOUDNESS = -16
 LIMIT_DB = -1.5
 LEAD = 0.06
+SILENCE = 0.003
 
 
 def ffmpeg(*args, data=None):
@@ -41,7 +42,7 @@ def decode(path):
     probe = ["ffprobe", "-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0"]
     count = len(subprocess.run([*probe, path], capture_output=True, text=True, check=True).stdout.split())
     if not count:
-        raise ValueError("keine Tonspur")
+        raise ValueError("no audio track")
     with tempfile.TemporaryDirectory(prefix="clipper-") as folder:
         files = [Path(folder) / str(i) for i in range(count)]
         outputs = []
@@ -65,7 +66,7 @@ def on_disk(track):
 
 
 def find_delay(everything, track):
-    """The recorder starts its tracks up to 0.2 s apart. "Alles" contains the others, so it shows by how much."""
+    """The recorder starts its tracks up to 0.2 s apart. "All" contains the others, so it shows by how much."""
     size, slack = 10 * RATE, RATE // 2
     frames = (len(track) - 2 * slack) // size
     if frames < 1:
@@ -100,7 +101,7 @@ def audible(enabled, track, combined):
 
 
 def switched(enabled, track, on, combined):
-    """`combined` tells that track 0 is "Alles", which already contains the others."""
+    """`combined` tells that track 0 is "All", which already contains the others."""
     if combined and track == 0:
         return {0} if on else heard(enabled) - {0}
     if combined and 0 in enabled:
@@ -227,12 +228,20 @@ class Session:
         self.tracks = tracks
         self.start = end - len(tracks[0]) / RATE
         self.clips = [(path, self.duration)]
-        self.names = TRACK_NAMES if len(tracks) == len(TRACK_NAMES) else [f"Spur {i + 1}" for i in range(len(tracks))]
+        self.names = TRACK_NAMES if len(tracks) == len(TRACK_NAMES) else [f"Track {i + 1}" for i in range(len(tracks))]
         self.words = {}
         self.envelopes = [envelope(track) for track in tracks]
         call = self.names is TRACK_NAMES and self.envelopes[DISCORD].max() > 0.02
         self.enabled = {DISCORD, MICROPHONE} if call else {0}
         self.passages = []
+        self.suggestions = None
+        self.suggested_for = 0
+        self.suggestion_error = ""
+
+    @property
+    def spoken_tracks(self):
+        """Without "All", which only repeats the others."""
+        return [GAME, DISCORD, MICROPHONE] if self.names is TRACK_NAMES else list(range(len(self.tracks)))
 
     @property
     def duration(self):
@@ -281,7 +290,7 @@ class Session:
         return min(first + shift - position, len(self.tracks[0])) if similarity > 0.7 else expected
 
     def own_words(self):
-        """What the user said themselves in "Alles". The louder one of microphone and Discord tells."""
+        """What the user said themselves in "All". The louder one of microphone and Discord tells."""
         words = self.words.get(0, [])
         if self.names is not TRACK_NAMES:
             return set()
@@ -307,7 +316,7 @@ class Session:
         return float(np.sqrt(np.square(part).mean())) if len(part) else 0.0
 
     def sources(self, track):
-        """The track each word comes from. For "Alles" the levels of the others tell."""
+        """The track each word comes from. For "All" the levels of the others tell."""
         words = self.words.get(track, [])
         if self.names is not TRACK_NAMES or track:
             return dict.fromkeys(words, track)
@@ -379,6 +388,8 @@ class Session:
 
     def transcribe(self, track, since):
         """Transcribe from `since`, moved back to the last pause so that no word is cut in half."""
+        if self.envelopes[track].max() < SILENCE:
+            return []
         known = self.words.get(track, [])
         cut = 0.0
         for before, word in zip(known, known[1:]):
@@ -427,7 +438,7 @@ def limit(audio, ceiling):
 def render(audio, fade):
     """The Audacity macro Fclipedit, followed by fades."""
     if not len(audio) or np.abs(audio).max() < 0.001:
-        raise ValueError("Auf den gewählten Spuren ist hier nichts zu hören.")
+        raise ValueError("There is nothing to hear on the chosen tracks here.")
     audio = (audio - audio.mean(axis=0)).astype(np.float32)
     level = loudness(audio.tobytes())
     if level <= -69:
