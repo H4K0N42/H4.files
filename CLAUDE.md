@@ -143,7 +143,7 @@ own. The phrases are also given to the speech model as hints. It reads `clips.js
 immediately without a rebuild.
 
 `clipper` (Ctrl+F8) cuts soundboard clips out of a replay. `capture.sh` saves a normal replay, moves the
-new file to `~/Videos/Clips_Queue` and opens `clipper.py` (PySide6, tiled on DP-2; the window
+new file to `~/Videos/Clips/Queue` and opens `clipper.py` (PySide6, tiled on DP-2; the window
 stays open when the queue is empty and picks up new files by itself). `~/Videos/Clips/0clipper.sh` links to
 `run.sh`; a double click starts it instead of opening an editor because of a MIME type of its own, set up by hand in
 `~/.local/share/applications/clipper.desktop` and `~/.local/share/mime/packages/clipper.xml` (not in the repo). Clips that overlap in time are joined into one timeline. Selected

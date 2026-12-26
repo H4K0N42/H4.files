@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 clips=~/Videos/Clips
-queue=~/Videos/Clips_Queue
+queue=~/Videos/Clips/Queue
 pressed=$(date +%Y-%m-%d_%H-%M-%S)
 
 killall -SIGUSR1 gpu-screen-recorder || exit 1

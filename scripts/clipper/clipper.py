@@ -40,7 +40,7 @@ from corrections import Corrections
 from widgets import Timeline, TimelineScroll, Transcript, clock, to_lines
 
 CLIPS = Path.home() / "Videos/Clips"
-QUEUE = Path(os.environ.get("CLIPPER_QUEUE") or Path.home() / "Videos/Clips_Queue")
+QUEUE = Path(os.environ.get("CLIPPER_QUEUE") or Path.home() / "Videos/Clips/Queue")
 VISIBLE_SECONDS = 30
 ENDING_SECONDS = 20
 CONTEXT_SECONDS = 5
