@@ -533,6 +533,7 @@ class SuggestionBar(QFrame):
 
     chosen = Signal(int)
     retried = Signal()
+    load_wanted = Signal()
 
     def __init__(self):
         super().__init__(objectName="card")
@@ -540,10 +541,13 @@ class SuggestionBar(QFrame):
         self.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed)
         self.label = ElidedLabel(objectName="hint", textFormat=Qt.TextFormat.PlainText)
         self.retry_button = button("Try again", self.retried.emit, "small")
+        tip = "Loads the local model that suggests passages. It stays loaded until you close Clipper."
+        self.load_button = button("Load model", self.load_wanted.emit, "suggestion", tip)
         self.chips = QHBoxLayout(spacing=6)
         row = QHBoxLayout(self, spacing=10)
         row.setContentsMargins(20, 6, 10, 6)
         row.addLayout(self.chips)
+        row.addWidget(self.load_button)
         row.addWidget(self.label, 1)
         row.addWidget(self.retry_button)
         self.show_suggestions(None)
@@ -558,12 +562,21 @@ class SuggestionBar(QFrame):
             tip = f"{suggestion.title}\n{suggestion.reason}\nKey {i + 1}"
             self.chips.addWidget(button(title, lambda i=i: self.chosen.emit(i), "suggestion", tip))
         self.retry_button.setVisible(bool(error))
+        self.load_button.hide()
         if error:
             self.label.setText(f"No suggestions: {error}")
         elif suggestions:
             self.label.setText("")
         else:
             self.label.setText("Looking for good passages …" if suggestions is None else "Nothing stood out here")
+        self.label.setToolTip(error)
+        self._fit()
+
+    def show_model(self, loading, error):
+        self.load_button.setVisible(not loading)
+        self.retry_button.hide()
+        text = f"The model did not load: {error}" if error else "to get suggestions for this session"
+        self.label.setText("Loading the model …" if loading else text)
         self.label.setToolTip(error)
         self._fit()
 

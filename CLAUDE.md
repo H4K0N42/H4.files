@@ -154,8 +154,10 @@ up to 0.2 s apart (without that, subtracting a track from "All" would not cancel
 can use other tracks in parts of it (`Passage.zones`). Videos the user keeps go to `~/Videos/Clips` with the suffix
 `_behalten`, so they are not queued again. The queue can hold hundreds of clips: only as
 many as fit into the list on the left are loaded, and their tracks live in nameless files in `/var/tmp`, not in memory.
-`suggest.py` sends the transcripts of Game, Discord and Mic to Claude (Opus 5.6, low, through the `claude` CLI and
-its login) and marks the passages it picks.
+`suggest.py` gives the transcripts of Game, Discord and Mic to the local Qwen 3.5 (Ollama, nothing leaves the PC) and
+marks the passages it picks: one question about the end of the video, one about the rest. The last words are always
+marked, since that is where most saved clips came from. It only runs after a click on "Load model", which holds until
+Clipper is closed; cached suggestions show without it.
 `cache.py` keeps texts and suggestions in `~/.cache/clipper/clips` until the clip leaves the queue.
 `sounds.py` finds soundboard clips cut from the same recording
 by comparing the waveforms; the decoded soundboard is cached in `~/.cache/clipper`. `transcribe-cpp.nix` in `autoclip` is shared by both.

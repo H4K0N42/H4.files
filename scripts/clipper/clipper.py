@@ -1,3 +1,4 @@
+import contextlib
 import math
 import os
 import signal
@@ -228,6 +229,8 @@ class Window(QWidget):
         self.unwritten = {}
         self.writing = None
         self.suggesting = None
+        self.model_loaded = self.model_loading = False
+        self.model_error = ""
         self.passage = None
         self.sound = None
         self.render_id = 0
@@ -376,6 +379,7 @@ class Window(QWidget):
         self.suggestions = SuggestionBar()
         self.suggestions.chosen.connect(self._pick_suggestion)
         self.suggestions.retried.connect(self._retry_suggestions)
+        self.suggestions.load_wanted.connect(self._load_model)
         main.addWidget(self.suggestions)
 
         card = QFrame(objectName="card")
@@ -627,6 +631,7 @@ class Window(QWidget):
         if not session.postponed:
             self._transcribe_all(session, since)
         self._scan()
+        self._show_status()
 
     def _transcribe_all(self, session, since=0.0):
         tracks = audio.heard(session.enabled) | set(session.words) | set(session.spoken_tracks)
@@ -756,8 +761,21 @@ class Window(QWidget):
         self.jobs.run(lambda: session.transcribe(track, since), done)
         self._show_status()
 
+    def _load_model(self):
+        self.model_loading, self.model_error = True, ""
+        self._show_suggestions()
+
+        def done(_, error):
+            self.model_loading, self.model_loaded = False, not error
+            self.model_error = str(error or "")
+            if self.session:
+                self._show_suggestions()
+            self._suggest_next()
+
+        self.jobs.run(suggest.load, done)
+
     def _suggest_next(self):
-        if self.suggesting:
+        if self.suggesting or not self.model_loaded:
             return
         busy = {session for session, _ in self.transcribing}
         ready = [s for s in self.sessions if s not in busy and s.suggested_for < len(s.clips)]
@@ -781,6 +799,9 @@ class Window(QWidget):
 
     def _show_suggestions(self):
         self.suggestions.show_suggestions(self.session.suggestions, self.session.suggestion_error)
+        asked = self.session.suggested_for == len(self.session.clips)
+        if not (asked or self.model_loaded or self.session.suggestion_error):
+            self.suggestions.show_model(self.model_loading, self.model_error)
         self.transcript.suggestions = self.session.suggestions or []
         self.transcript.highlight()
         self.timeline.update()
@@ -1393,6 +1414,9 @@ class Window(QWidget):
 
     def closeEvent(self, event):
         self.player.stop()
+        if self.model_loaded or self.model_loading:
+            with contextlib.suppress(RuntimeError):
+                suggest.unload()
         event.accept()
 
 
