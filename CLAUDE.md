@@ -136,7 +136,8 @@ shell script, not Python, that builds PipeWire null-sink/loopback routing via `p
 (`easyeffects_source`) and Discord (`WEBRTC VoiceEngine`) and plays a clip through
 `soundboard/soundboard.sh` when a phrase from its `clips.json` is said. It uses the speech models T3 Code
 downloads to `~/.t3/userdata/speech/models`, and writes transcripts to `~/.local/state/autoclip` (never
-deleted automatically). It reads `clips.json` from the repo, not the store copy, so edits there apply
+deleted automatically). It only listens during a Discord call, detected by Discord's audio nodes; otherwise
+even the mic is unlinked. It reads `clips.json` from the repo, not the store copy, so edits there apply
 immediately without a rebuild.
 
 `clipper` (Ctrl+F8) cuts soundboard clips out of a replay. `capture.sh` saves a normal replay, moves the

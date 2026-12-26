@@ -21,9 +21,11 @@ PLAYER = HOME / "scripts/soundboard/soundboard.sh"
 CONFIG = HOME / "H4.files/scripts/autoclip/clips.json"
 DRY_RUN = "--dry-run" in sys.argv
 
+# Discord only has these audio nodes while it is in a call.
+DISCORD = "WEBRTC VoiceEngine"
 SOURCES = [
     ("ich", "autoclip-mic", "easyeffects_source"),
-    ("discord", "autoclip-discord", "WEBRTC VoiceEngine"),
+    ("discord", "autoclip-discord", DISCORD),
 ]
 
 RATE = 16000
@@ -39,6 +41,7 @@ STALL_SECONDS = 0.7
 COOLDOWN_SECONDS = 1.5
 LOG_DIR = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "autoclip"
 LOG_EVERY = 4 * RATE
+ANY_WORD = "*"
 STOP_SIGNALS = (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)
 
 
@@ -48,6 +51,10 @@ def log(message):
 
 def to_words(text):
     return re.findall(r"[^\W_]+", unicodedata.normalize("NFC", text).lower())
+
+
+def to_pattern(phrase):
+    return [word for part in phrase.split() for word in ([ANY_WORD] if part == ANY_WORD else to_words(part))]
 
 
 def allowed_typos(word):
@@ -65,7 +72,7 @@ def edit_distance(a, b):
 
 def matches(heard, wanted):
     typos = allowed_typos(wanted)
-    return heard == wanted or (typos > 0 and edit_distance(heard, wanted) <= typos)
+    return wanted in (heard, ANY_WORD) or (typos > 0 and edit_distance(heard, wanted) <= typos)
 
 
 def save_transcript(**entry):
@@ -103,8 +110,8 @@ class Config:
             return
         clips = []
         for phrase, path in entries:
-            words = to_words(phrase)
-            if not words or not isinstance(path, str):
+            words = to_pattern(phrase)
+            if not set(words) - {ANY_WORD} or not isinstance(path, str):
                 log(f'⚠ ungültiger Eintrag: "{phrase}"')
             elif not (CLIP_ROOT / path).is_file():
                 log(f'⚠ Clip für "{phrase}" fehlt: {path}')
@@ -184,16 +191,20 @@ class Listener:
                 log(f"⚠ pw-record: {error}")
             time.sleep(1)
 
-    def link(self, ports):
-        wanted = {
+    def link(self, ports, in_call):
+        available = {
             port_id
             for port_id, node, port in ports
             if node == self.source and re.fullmatch(r"(output|capture)_(FL|MONO)", port)
         }
-        self.linked &= wanted
+        wanted = available if in_call else set()
+        target = f"{self.node}:input_MONO"
+        self.linked &= available
+        for port_id in self.linked - wanted:
+            if subprocess.run(["pw-link", "-d", port_id, target], capture_output=True).returncode == 0:
+                self.linked.discard(port_id)
         for port_id in wanted - self.linked:
-            result = subprocess.run(["pw-link", port_id, f"{self.node}:input_MONO"], capture_output=True)
-            if result.returncode == 0:
+            if subprocess.run(["pw-link", port_id, target], capture_output=True).returncode == 0:
                 self.linked.add(port_id)
                 log(f"[{self.label}] verbunden mit {self.source}")
 
@@ -268,13 +279,18 @@ class Listener:
 
 
 def housekeeping(config, listeners):
+    was_in_call = None
     while True:
         config.refresh()
         try:
-            output = subprocess.run(["pw-link", "-o", "-I"], capture_output=True, text=True, check=True).stdout
+            output = subprocess.run(["pw-link", "-o", "-i", "-I"], capture_output=True, text=True, check=True).stdout
             ports = re.findall(r"^\s*(\d+)\s+(.+):([^:\n]+)$", output, re.MULTILINE)
+            in_call = any(node == DISCORD for _, node, _ in ports)
+            if in_call != was_in_call:
+                log("Discord-Call erkannt, höre zu" if in_call else "Kein Discord-Call, höre nicht zu")
+                was_in_call = in_call
             for listener in listeners:
-                listener.link(ports)
+                listener.link(ports, in_call)
         except (OSError, subprocess.CalledProcessError) as error:
             log(f"⚠ pw-link: {error}")
         time.sleep(1)
@@ -298,6 +314,7 @@ def main():
     for number in STOP_SIGNALS:
         signal.signal(number, stop)
 
+    transcribe_cpp.set_log_callback(None)
     speech = load_model("parakeet-ultra-Q8_0.gguf")
     vad = load_model("silero-vad-v6.2-F32.gguf", backend="cpu")
     asr = speech.session(n_threads=4)
