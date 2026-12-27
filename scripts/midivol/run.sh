@@ -1,4 +1,4 @@
 #!/bin/bash
 
 cd /home/hagen/scripts/midivol
-nix-shell --run "python3 midivol.py"
+exec ../env.sh python3 midivol.py

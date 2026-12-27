@@ -212,13 +212,14 @@ class Player:
 
 
 class Listener:
-    def __init__(self, label, node, source, vad, config, player):
+    def __init__(self, label, node, source, vad, config, player, arrived):
         self.label = label
         self.node = node
         self.source = source
         self.vad = vad
         self.config = config
         self.player = player
+        self.arrived = arrived
         self.chunks = queue.SimpleQueue()
         self.last_data = 0.0
         self.linked = set()
@@ -248,6 +249,7 @@ class Listener:
                 while data := self.recorder.stdout.read1(65536):
                     self.last_data = time.monotonic()
                     self.chunks.put(data)
+                    self.arrived.set()
                 self.recorder.wait()
             except OSError as error:
                 log(f"⚠ pw-record: {error}")
@@ -269,6 +271,7 @@ class Listener:
             if subprocess.run(["pw-link", port_id, target], capture_output=True).returncode == 0:
                 self.linked.add(port_id)
                 log(f"[{self.label}] verbunden mit {self.source}")
+        return self.linked == wanted
 
     def step(self, asr):
         while not self.chunks.empty():
@@ -338,10 +341,28 @@ class Listener:
         self.previous = current
 
 
+def watch_ports(changed):
+    while True:
+        try:
+            monitor = subprocess.Popen(["pw-link", "-m", "-o", "-i"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
+            for _ in monitor.stdout:
+                changed.set()
+            monitor.wait()
+        except OSError as error:
+            log(f"⚠ pw-link: {error}")
+        time.sleep(1)
+
+
 def housekeeping(config, listeners):
     was_in_call = None
+    changed = threading.Event()
+    threading.Thread(target=watch_ports, args=(changed,), daemon=True).start()
     while True:
+        time.sleep(1)
         config.refresh()
+        if not changed.is_set():
+            continue
+        changed.clear()
         try:
             output = subprocess.run(["pw-link", "-o", "-i", "-I"], capture_output=True, text=True, check=True).stdout
             ports = re.findall(r"^\s*(\d+)\s+(.+):([^:\n]+)$", output, re.MULTILINE)
@@ -349,11 +370,11 @@ def housekeeping(config, listeners):
             if in_call != was_in_call:
                 log("Discord-Call erkannt, höre zu" if in_call else "Kein Discord-Call, höre nicht zu")
                 was_in_call = in_call
-            for listener in listeners:
-                listener.link(ports, in_call)
+            if not all([listener.link(ports, in_call) for listener in listeners]):
+                changed.set()
         except (OSError, subprocess.CalledProcessError) as error:
             log(f"⚠ pw-link: {error}")
-        time.sleep(1)
+            changed.set()
 
 
 def load_model(name, **options):
@@ -385,10 +406,14 @@ def main():
     config = Config()
     config.refresh()
     player = Player()
-    listeners = [Listener(*source, vad.vad_session(n_threads=1), config, player) for source in SOURCES]
+    arrived = threading.Event()
+    listeners = [Listener(*source, vad.vad_session(n_threads=1), config, player, arrived) for source in SOURCES]
     threading.Thread(target=housekeeping, args=(config, listeners), daemon=True).start()
     try:
         while True:
+            # A stalled stream sends nothing anymore, but its last sentence still has to be finished.
+            arrived.wait(0.1 if any(listener.speaking for listener in listeners) else None)
+            arrived.clear()
             for listener in listeners:
                 listener.step(asr)
             time.sleep(0.02)

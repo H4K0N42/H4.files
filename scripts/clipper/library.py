@@ -49,7 +49,7 @@ def spoken_name(words):
 
 
 def people():
-    return {"hagen", *(p.name.lower() for p in (ROOT / "freunde").rglob("*") if p.is_dir())}
+    return {"hagen", *(name.lower() for _, names, _ in os.walk(ROOT / "freunde") for name in names)}
 
 
 def recent_folders(limit):
@@ -64,9 +64,10 @@ def name_words(stem):
 
 
 def names():
-    for path in ROOT.rglob("*"):
-        if path.suffix.lower() in SOUNDS:
-            yield path, name_words(path.stem)
+    for folder, _, files in os.walk(ROOT):
+        for path in map(Path(folder).joinpath, files):
+            if path.suffix.lower() in SOUNDS:
+                yield path, name_words(path.stem)
 
 
 def similar(words, limit=3):

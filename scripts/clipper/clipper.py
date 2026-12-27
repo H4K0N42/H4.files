@@ -1163,11 +1163,10 @@ class Window(QWidget):
         if not editing and moment is None:
             # Stays where Space continues.
             moment = self.position
-        timeline.playhead = moment
+        timeline.move_playhead(moment)
         if not editing:
             self.position = moment
             self.transcript.follow(moment)
-        timeline.update()
         self.play_button.setText("Stop" if self.player.playing else "Listen")
         self.space_button.setText("Pause" if self.player.playing else "Play")
 

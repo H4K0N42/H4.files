@@ -33,6 +33,10 @@ def button(text, action, kind="", tip=""):
     return made
 
 
+def shorten(text, limit):
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
 class FlowLayout(QLayout):
     def __init__(self, parent=None, gap=6):
         super().__init__(parent)
@@ -317,7 +321,7 @@ class FolderPicker(QWidget):
             chip = QPushButton(objectName="chip", checkable=True, toolTip=folder.name)
             chip.setFocusPolicy(Qt.FocusPolicy.NoFocus)
             chip.setCursor(Qt.CursorShape.PointingHandCursor)
-            chip.setText(folder.name if len(folder.name) <= 28 else folder.name[:27] + "…")
+            chip.setText(shorten(folder.name, 28))
             chip.clicked.connect(
                 lambda checked, folder=folder, chip=chip: self._choose(
                     depth, parent, folder if checked else None, chip, buttons
@@ -406,7 +410,7 @@ class RecentFolders(QWidget):
         self.row = FlowRow()
         for folder in folders:
             tip = " / ".join(folder.relative_to(library.ROOT).parts)
-            name = folder.name if len(folder.name) <= 28 else folder.name[:27] + "…"
+            name = shorten(folder.name, 28)
             self.row.flow.addWidget(button(name, lambda folder=folder: self.chosen.emit(folder), "chip", tip))
         self.box.addWidget(self.row)
 
@@ -456,8 +460,7 @@ class FoundClips(QWidget):
             made.setVisible(i < len(paths))
             folder.setVisible(i < len(paths))
             if i < len(paths):
-                name = paths[i].stem
-                made.setText(name if len(name) <= 44 else name[:43] + "…")
+                made.setText(shorten(paths[i].stem, 44))
                 folder.setText(folder_name(paths[i]) + ("  ·  same sound" if paths[i] in same else ""))
 
 
@@ -505,7 +508,7 @@ class SelectionBar(QFrame):
             item.widget().deleteLater()
         self.match_label.setVisible(bool(matches))
         for ratio, path in matches:
-            name = path.stem if len(path.stem) <= 26 else path.stem[:25] + "…"
+            name = shorten(path.stem, 26)
             likeness = "same sound" if ratio is None else f"{ratio:.0%}"
             tip = f"{path.stem}\n{folder_name(path)}\nClick to listen"
             self.match_box.addWidget(
@@ -558,7 +561,7 @@ class SuggestionBar(QFrame):
             item.widget().hide()
             item.widget().deleteLater()
         for i, suggestion in enumerate(suggestions or []):
-            title = suggestion.title if len(suggestion.title) <= 34 else suggestion.title[:33] + "…"
+            title = shorten(suggestion.title, 34)
             tip = f"{suggestion.title}\n{suggestion.reason}\nKey {i + 1}"
             self.chips.addWidget(button(title, lambda i=i: self.chosen.emit(i), "suggestion", tip))
         self.retry_button.setVisible(bool(error))

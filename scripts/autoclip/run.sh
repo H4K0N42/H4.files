@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 
 cd /home/hagen/scripts/autoclip
-nix-shell --run "python3 autoclip.py $*"
+exec ../env.sh python3 autoclip.py "$@"

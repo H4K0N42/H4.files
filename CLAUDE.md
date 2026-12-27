@@ -57,7 +57,7 @@ selectively by appending a second list to `environment.systemPackages` / `home.p
   numbered modules: `1-config` (users, nix settings, portals), `2-boot`, `3-amd`, `4-devices`,
   `5-network`, `6-locale`, `7-packages` (system packages **and** all `services`/`programs`/
   `virtualisation` blocks — this is the largest and most-edited module), `8-ai` (ollama-rocm), plus
-  the `maccel` flake module. `3-nvidia.nix` is a leftover from a previous GPU and is **not imported**.
+  the `maccel` flake module.
   The kernel is `unstable.linuxPackages`; the `nix-cachyos-kernel` input, overlay and kernel lines are
   all commented out. Docker is socket-activated, not started at boot (`2-boot`); the
   `docker compose up -d` in `startup.kdl` is what brings it up.
@@ -124,7 +124,9 @@ launched from `startup.kdl` via its `start.sh`. Its settings are in `~/.local/sh
 ### scripts/
 
 Each helper with Python deps is a directory containing `run.sh` + `shell.nix`; `run.sh` does
-`cd /home/hagen/scripts/<name> && nix-shell --run "python3 <name>.py"`. That path is the store copy,
+`cd /home/hagen/scripts/<name> && ../env.sh python3 <name>.py`. `env.sh` uses the environment that
+`nix/desktop/home-manager/script-envs.nix` built from that `shell.nix` (so changing a `shell.nix` needs `nh home switch`, also for
+`clipper`), and falls back to `nix-shell` if there is none. The path is the store copy,
 so **edit the repo, then `nh home switch`, then run** — running from the repo directly will use the
 old code. `midivol` (MIDI fader → per-app PipeWire volume) and `edgewarp` (outputs touch in
 `outputs.kdl`; 1 px strips on the shared edge warp the cursor to the physically matching x after niri

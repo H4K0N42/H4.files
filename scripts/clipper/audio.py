@@ -43,18 +43,18 @@ def decode(path):
     count = len(subprocess.run([*probe, path], capture_output=True, text=True, check=True).stdout.split())
     if not count:
         raise ValueError("no audio track")
-    with tempfile.TemporaryDirectory(prefix="clipper-") as folder:
-        files = [Path(folder) / str(i) for i in range(count)]
-        outputs = []
-        for i, file in enumerate(files):
-            outputs += ["-map", f"0:a:{i}", "-af", f"volume={HEADROOM}", "-f", "s16le", "-ar", RATE, "-ac", 2, file]
-        ffmpeg("-i", path, *outputs)
-        tracks = [np.fromfile(file, np.int16).reshape(-1, 2) for file in files]
-    length = max(map(len, tracks))
-    tracks = [np.pad(track, ((0, length - len(track)), (0, 0))) for track in tracks]
-    if count == len(TRACK_NAMES):
-        tracks[1:] = [delay(track, find_delay(tracks[0], track)) for track in tracks[1:]]
-    return [on_disk(track) for track in tracks]
+
+    def read(i):
+        output = ["-map", f"0:a:{i}", "-af", f"volume={HEADROOM}", "-f", "s16le", "-ar", RATE, "-ac", 2, "-"]
+        return np.frombuffer(ffmpeg("-i", path, *output).stdout, np.int16).reshape(-1, 2)
+
+    with ThreadPoolExecutor(count) as pool:
+        tracks = list(pool.map(read, range(count)))
+        length = max(map(len, tracks))
+        tracks = [np.pad(track, ((0, length - len(track)), (0, 0))) for track in tracks]
+        if count == len(TRACK_NAMES):
+            tracks[1:] = pool.map(lambda track: delay(track, find_delay(tracks[0], track)), tracks[1:])
+        return list(pool.map(on_disk, tracks))
 
 
 def on_disk(track):

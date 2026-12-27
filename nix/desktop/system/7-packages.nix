@@ -68,7 +68,6 @@
       kdePackages.polkit-kde-agent-1
       ddcutil
       lm_sensors
-      pciutils
       nodejs
       mullvad-vpn
       # Blender's OSL loads libclang-cpp 19, whose unversioned LLVM template symbols

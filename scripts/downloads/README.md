@@ -31,5 +31,5 @@ In heruntergeladenen Ordnern mit mehr als 80 Bildern (Texturpakete) werden Bilde
 ```
 tail -f ~/.local/share/download-search/server.log
 pkill -f downloads/search/server.py    # startet nach 5 Sekunden neu
-cd ~/scripts/downloads && nix-shell --run "python3 search/indexer.py --retry-failed"
+cd ~/scripts/downloads && ../env.sh python3 search/indexer.py --retry-failed
 ```

@@ -157,7 +157,6 @@ in
       sushi
       code-nautilus
       celluloid
-      htop
       playerctl
       geary
       kiwix
@@ -189,7 +188,6 @@ in
       killall
       pulseaudio
       scrcpy
-      android-tools
       grimblast
       localsend
       chromium
@@ -209,7 +207,6 @@ in
       dialog
       freerdp
       iproute2
-      libnotify
       netcat-openbsd
       onlyoffice-desktopeditors
       gearlever
@@ -307,10 +304,7 @@ in
     ".themes".source = "${dots}/themes";
     "scripts".source = "${dots}/scripts";
     ".config/ghostty/config".source = "${dots}/config/ghostty";
-    ".config/hypr" = {
-      source = "${dots}/config/hypr";
-      onChange = "/run/current-system/sw/bin/hyprctl reload";
-    };
+    ".config/hypr".source = "${dots}/config/hypr";
     ".config/waybar".source = "${dots}/config/waybar";
     ".config/niri/config.kdl".source = "${dots}/config/niri/config.kdl";
     ".config/niri/tilemod_config.toml".source = "${dots}/config/niri/tilemod_config.toml";

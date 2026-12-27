@@ -4,7 +4,7 @@ from datetime import datetime
 
 import numpy as np
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPolygonF, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextOption
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextOption
 from PySide6.QtWidgets import QScrollBar, QTextEdit, QWidget
 
 import style
@@ -96,6 +96,7 @@ class Timeline(QWidget):
         self.moved_rim = None
         self.painting = None
         self.unmuting = []
+        self.picture = None
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
 
@@ -304,8 +305,30 @@ class Timeline(QWidget):
                 return
         self.seek.emit(self.time(x))
 
+    def update(self):
+        self.picture = None
+        super().update()
+
+    def move_playhead(self, moment):
+        """Only this line moves during playback, so the picture behind it is kept."""
+        self.playhead = moment
+        super().update()
+
     def paintEvent(self, _):
+        if not self.picture or self.picture.deviceIndependentSize().toSize() != self.size():
+            self.picture = QPixmap(self.size() * self.devicePixelRatioF())
+            self.picture.setDevicePixelRatio(self.devicePixelRatioF())
+            self.picture.fill(Qt.GlobalColor.transparent)
+            with QPainter(self.picture) as painter:
+                self._paint(painter)
         painter = QPainter(self)
+        painter.drawPixmap(0, 0, self.picture)
+        if self.session and self.playhead is not None:
+            painter.setPen(QPen(QColor("#ffffff"), 1))
+            bottom = self.row_height * len(self.session.tracks)
+            painter.drawLine(QPointF(self.x(self.playhead), 0), QPointF(self.x(self.playhead), bottom))
+
+    def _paint(self, painter):
         rounded = QPainterPath()
         rounded.addRoundedRect(self.rect(), 8, 8)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
@@ -381,9 +404,6 @@ class Timeline(QWidget):
             painter.setPen(QPen(ACCENT, 3))
             for value in self.range:
                 painter.drawLine(QPointF(self.x(value), 0), QPointF(self.x(value), bottom))
-        if self.playhead is not None:
-            painter.setPen(QPen(QColor("#ffffff"), 1))
-            painter.drawLine(QPointF(self.x(self.playhead), 0), QPointF(self.x(self.playhead), bottom))
 
         painter.setPen(QColor(style.FAINT))
         steps = (1, 2, 5, 10, 15, 30, 60, 120, 300)
