@@ -21,28 +21,28 @@ import {
 import { type Hit, type Status, request } from "./client";
 
 const KINDS: Record<string, { label: string; color: Color }> = {
-  image: { label: "Bild", color: Color.Blue },
+  image: { label: "Image", color: Color.Blue },
   video: { label: "Video", color: Color.Magenta },
   audio: { label: "Audio", color: Color.Orange },
   pdf: { label: "PDF", color: Color.Red },
-  document: { label: "Dokument", color: Color.Green },
+  document: { label: "Document", color: Color.Green },
   note: { label: "Supernote", color: Color.Yellow },
-  folder: { label: "Ordner", color: Color.Yellow },
-  archive: { label: "Archiv", color: Color.SecondaryText },
+  folder: { label: "Folder", color: Color.Yellow },
+  archive: { label: "Archive", color: Color.SecondaryText },
   code: { label: "Code", color: Color.SecondaryText },
-  other: { label: "Datei", color: Color.SecondaryText },
+  other: { label: "File", color: Color.SecondaryText },
 };
 
 const FILTERS = [
-  ["", "Alles"],
-  ["image", "Bilder"],
-  ["docs", "Dokumente"],
+  ["", "All"],
+  ["image", "Images"],
+  ["docs", "Documents"],
   ["note", "Supernote"],
   ["video", "Videos"],
   ["audio", "Audio"],
-  ["folder", "Ordner"],
-  ["archive", "Archive"],
-  ["other", "Sonstiges"],
+  ["folder", "Folders"],
+  ["archive", "Archives"],
+  ["other", "Other"],
 ];
 
 const short = (p: string) => p.replace(homedir(), "~");
@@ -50,7 +50,7 @@ const short = (p: string) => p.replace(homedir(), "~");
 function fileSize(n: number) {
   if (n < 1024) return `${n} B`;
   const i = Math.min(Math.floor(Math.log(n) / Math.log(1024)), 4);
-  return `${(n / 1024 ** i).toLocaleString("de-DE", { maximumFractionDigits: 1 })} ${"BKMGT"[i]}B`;
+  return `${(n / 1024 ** i).toLocaleString("en-GB", { maximumFractionDigits: 1 })} ${"BKMGT"[i]}B`;
 }
 
 const withoutKeywords = (t: string) => t.replace(/\n*\**Schlagwörter:.*/g, "").trim();
@@ -59,8 +59,8 @@ const facts = (h: Hit) =>
   [
     (KINDS[h.kind] ?? KINDS.other).label,
     h.kind === "folder" ? "" : fileSize(h.size),
-    new Date(h.added * 1000).toLocaleDateString("de-DE", { dateStyle: "medium" }),
-    h.copies.length ? `${h.copies.length + 1}× vorhanden` : "",
+    new Date(h.added * 1000).toLocaleDateString("en-GB", { dateStyle: "medium" }),
+    h.copies.length ? `${h.copies.length + 1}× copies` : "",
     short(dirname(h.path)),
   ]
     .filter(Boolean)
@@ -75,7 +75,7 @@ function markdown(h: Hit, details: boolean) {
     const text = trim(h.snippet)
       .replace(/[\\`*_#<>[\]|~]/g, "\\$&")
       .replace(/\n+/g, "  \n");
-    parts.push(`${h.page ? `**Seite ${h.page}**\n\n` : ""}${text}`);
+    parts.push(`${h.page ? `**Page ${h.page}**\n\n` : ""}${text}`);
   }
   const pageOnly = h.page && h.snippet && (inCaption || (h.kind === "note" && !details));
   if (h.caption && !pageOnly) parts.push(trim(h.caption));
@@ -114,21 +114,21 @@ async function copyImage(h: Hit) {
     }
     await closeMainWindow();
   } catch (e) {
-    await showToast({ style: Toast.Style.Failure, title: "Kopieren fehlgeschlagen", message: String(e) });
+    await showToast({ style: Toast.Style.Failure, title: "Copy failed", message: String(e) });
   }
 }
 
 async function openHit(h: Hit) {
   try {
     if (h.kind === "note") {
-      await showToast({ style: Toast.Style.Animated, title: "Notiz wird umgewandelt" });
+      await showToast({ style: Toast.Style.Animated, title: "Converting note" });
       await open((await request<{ path: string }>("/note-pdf", { path: h.path })).path);
     } else {
       await open(h.path);
     }
     await closeMainWindow();
   } catch (e) {
-    await showToast({ style: Toast.Style.Failure, title: "Öffnen fehlgeschlagen", message: String(e) });
+    await showToast({ style: Toast.Style.Failure, title: "Could not open", message: String(e) });
   }
 }
 
@@ -181,15 +181,15 @@ function Results({ similarTo, folder }: { similarTo?: Hit; folder?: string }) {
   }, [folder, unindexed, reload]);
 
   async function unpackHit(h: Hit) {
-    const toast = await showToast({ style: Toast.Style.Animated, title: "Wird entpackt", message: h.name });
+    const toast = await showToast({ style: Toast.Style.Animated, title: "Extracting", message: h.name });
     try {
       const r = await request<{ path: string; fresh: boolean }>("/unpack", { path: h.path });
       toast.style = Toast.Style.Success;
-      toast.title = r.fresh ? "Entpackt" : "War schon entpackt";
+      toast.title = r.fresh ? "Extracted" : "Already extracted";
       push(<Results folder={r.path} />);
     } catch (e) {
       toast.style = Toast.Style.Failure;
-      toast.title = "Entpacken fehlgeschlagen";
+      toast.title = "Extraction failed";
       toast.message = e instanceof Error ? e.message : String(e);
     }
   }
@@ -197,10 +197,10 @@ function Results({ similarTo, folder }: { similarTo?: Hit; folder?: string }) {
   const open_ = status ? status.waiting + status.uncaptioned : 0;
   const subtitle = folder
     ? total > items.length
-      ? `die ersten ${items.length} von ${total}`
+      ? `first ${items.length} of ${total}`
       : String(total)
     : open_ > 0
-      ? `Index ${status?.paused ? "pausiert" : "läuft noch"}, ${open_} Dateien offen`
+      ? `${status?.paused ? "Indexing paused" : "Indexing"}, ${open_} files left`
       : String(items.length);
 
   return (
@@ -209,13 +209,13 @@ function Results({ similarTo, folder }: { similarTo?: Hit; folder?: string }) {
       isShowingDetail={items.length > 0}
       filtering={local}
       onSearchTextChange={local ? undefined : setQuery}
-      navigationTitle={folder ? short(folder) : similarTo ? `Ähnlich wie ${similarTo.name}` : "Downloads"}
+      navigationTitle={folder ? short(folder) : similarTo ? `Similar to ${similarTo.name}` : "Downloads"}
       searchBarPlaceholder={
-        folder ? `In ${basename(folder)} filtern` : similarTo ? "Treffer filtern" : "Was suchst du?"
+        folder ? `Filter ${basename(folder)}` : similarTo ? "Filter results" : "Downloads"
       }
       searchBarAccessory={
         local ? undefined : (
-          <List.Dropdown tooltip="Dateityp" onChange={setKind}>
+          <List.Dropdown tooltip="File type" onChange={setKind}>
             {FILTERS.map(([value, title]) => (
               <List.Dropdown.Item key={value} title={title} value={value} />
             ))}
@@ -227,17 +227,17 @@ function Results({ similarTo, folder }: { similarTo?: Hit; folder?: string }) {
         icon={error ? Icon.Warning : Icon.MagnifyingGlass}
         title={
           error
-            ? "Suchdienst nicht erreichbar"
+            ? "Search service unavailable"
             : loading
-              ? "Suche"
+              ? "Searching"
               : folder
-                ? "Keine Treffer in diesem Ordner"
-                : "Nichts gefunden"
+                ? "No matches in this folder"
+                : "No results"
         }
         description={error ? "bash ~/scripts/downloads/run.sh" : undefined}
       />
       <List.Section
-        title={folder ? basename(folder) : query || similarTo ? "Treffer" : "Neueste zuerst"}
+        title={folder ? basename(folder) : query || similarTo ? "Results" : "Newest first"}
         subtitle={subtitle}
       >
         {items.map((h) => {
@@ -259,22 +259,22 @@ function Results({ similarTo, folder }: { similarTo?: Hit; folder?: string }) {
                   metadata={
                     details && (
                       <List.Item.Detail.Metadata>
-                        <List.Item.Detail.Metadata.TagList title="Typ">
+                        <List.Item.Detail.Metadata.TagList title="Type">
                           <List.Item.Detail.Metadata.TagList.Item text={k.label} color={k.color} />
                         </List.Item.Detail.Metadata.TagList>
-                        <List.Item.Detail.Metadata.Label title="Ort" text={short(dirname(h.path))} />
+                        <List.Item.Detail.Metadata.Label title="Location" text={short(dirname(h.path))} />
                         <List.Item.Detail.Metadata.Label
-                          title="Geladen"
-                          text={new Date(h.added * 1000).toLocaleString("de-DE", {
+                          title="Downloaded"
+                          text={new Date(h.added * 1000).toLocaleString("en-GB", {
                             dateStyle: "medium",
                             timeStyle: "short",
                           })}
                         />
                         {h.kind !== "folder" && (
-                          <List.Item.Detail.Metadata.Label title="Größe" text={fileSize(h.size)} />
+                          <List.Item.Detail.Metadata.Label title="Size" text={fileSize(h.size)} />
                         )}
                         {h.copies.length > 0 && (
-                          <List.Item.Detail.Metadata.Label title="Kopien" text={h.copies.map(short).join(", ")} />
+                          <List.Item.Detail.Metadata.Label title="Copies" text={h.copies.map(short).join(", ")} />
                         )}
                       </List.Item.Detail.Metadata>
                     )
@@ -284,49 +284,49 @@ function Results({ similarTo, folder }: { similarTo?: Hit; folder?: string }) {
               actions={
                 <ActionPanel>
                   {h.kind === "folder" ? (
-                    <Action.Push title="Ordner ansehen" icon={Icon.Folder} target={<Results folder={h.path} />} />
+                    <Action.Push title="Browse Folder" icon={Icon.Folder} target={<Results folder={h.path} />} />
                   ) : isArchive(h) ? (
-                    <Action title="Entpacken und ansehen" icon={Icon.Folder} onAction={() => unpackHit(h)} />
+                    <Action title="Extract and Browse" icon={Icon.Folder} onAction={() => unpackHit(h)} />
                   ) : h.kind === "image" ? (
-                    <Action title="Bild kopieren" icon={Icon.Image} onAction={() => copyImage(h)} />
+                    <Action title="Copy Image" icon={Icon.Image} onAction={() => copyImage(h)} />
                   ) : (
-                    <Action title="Kopieren" icon={Icon.CopyClipboard} onAction={() => copyHit(h)} />
+                    <Action title="Copy" icon={Icon.CopyClipboard} onAction={() => copyHit(h)} />
                   )}
                   <Action
-                    title={h.kind === "note" ? "Als PDF öffnen" : "Öffnen"}
+                    title={h.kind === "note" ? "Open as PDF" : "Open"}
                     icon={Icon.Eye}
                     shortcut={{ modifiers: ["ctrl"], key: "return" }}
                     onAction={() => openHit(h)}
                   />
                   {(h.kind === "folder" || h.kind === "image" || isArchive(h)) && (
                     <Action
-                      title={h.kind === "image" ? "Als Datei kopieren" : "Kopieren"}
+                      title={h.kind === "image" ? "Copy as File" : "Copy"}
                       icon={Icon.CopyClipboard}
                       shortcut={{ modifiers: ["ctrl", "shift"], key: "c" }}
                       onAction={() => copyHit(h)}
                     />
                   )}
-                  <Action.ShowInFinder title="Im Ordner zeigen" path={h.path} />
+                  <Action.ShowInFinder title="Show in Folder" path={h.path} />
                   <Action.CopyToClipboard
-                    title="Pfad kopieren"
+                    title="Copy Path"
                     content={h.path}
                     shortcut={{ modifiers: ["ctrl", "shift"], key: "," }}
                   />
                   <Action.Push
-                    title="Ähnliche Dateien"
+                    title="Similar Files"
                     icon={Icon.MagnifyingGlass}
                     shortcut={{ modifiers: ["ctrl"], key: "d" }}
                     target={<Results similarTo={h} />}
                   />
                   <Action
-                    title={details ? "Weniger Angaben" : "Alle Angaben"}
+                    title={details ? "Fewer Details" : "All Details"}
                     icon={Icon.Info01}
                     shortcut={{ modifiers: ["ctrl"], key: "i" }}
                     onAction={() => setDetails((d) => !d)}
                   />
-                  <Action.OpenWith title="Öffnen mit" path={h.path} />
+                  <Action.OpenWith title="Open With" path={h.path} />
                   <Action.Trash
-                    title="In den Papierkorb"
+                    title="Move to Trash"
                     paths={h.path}
                     shortcut={{ modifiers: ["ctrl"], key: "x" }}
                     onTrash={() => setReload((n) => n + 1)}

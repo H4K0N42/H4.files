@@ -135,6 +135,8 @@ shell script, not Python, that builds PipeWire null-sink/loopback routing via `p
 `soundboard/soundboard.sh <clip>` is the only way clips get played (`quick.sh` = fzf on Super+S, autoclip,
 hotkeys), so it logs every play to `~/.local/state/soundboard/plays.tsv` (time, inode:mtime, path).
 `stats.sh` counts them and follows renamed clips through inode and mtime.
+The F8 sound (`sfx/video_speichern.mp3`) is not logged. Lines with a fourth column (a video name) were recovered from
+old recordings, so they are only a sample.
 
 `autoclip` (`autoclip/run.sh`, launched from `startup.kdl`; `--dry-run` only prints) transcribes the mic
 (`easyeffects_source`) and Discord (`WEBRTC VoiceEngine`) and plays a clip through

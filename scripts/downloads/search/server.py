@@ -314,7 +314,7 @@ class Engine:
 def inside_downloads(path):
     real = Path(path).resolve()
     if not any(real.is_relative_to(r.resolve()) for r in ROOTS):
-        raise ValueError("liegt nicht in den Downloads")
+        raise ValueError("not in the downloads folders")
     return real
 
 
@@ -326,12 +326,12 @@ def unpack(path):
     fresh = not (target.is_dir() and any(target.iterdir()))
     if fresh:
         if target.exists() and not target.is_dir():
-            raise ValueError(f"{name} gibt es schon als Datei")
+            raise ValueError(f"{name} already exists as a file")
         if zipfile.is_zipfile(archive):
             with zipfile.ZipFile(archive) as z:
                 need = sum(i.file_size for i in z.infolist())
             if need > shutil.disk_usage(archive.parent).free - 2**31:
-                raise ValueError(f"zu wenig Speicherplatz, entpackt {need / 2**30:.1f} GB")
+                raise ValueError(f"not enough disk space, needs {need / 2**30:.1f} GB")
         # Unpack hidden and rename at the end, so that a failure never leaves a half-filled folder.
         tmp = Path(tempfile.mkdtemp(prefix=UNPACKING, dir=archive.parent))
         try:
@@ -340,7 +340,7 @@ def unpack(path):
                 env={**os.environ, "LC_ALL": "C.UTF-8"}, start_new_session=True,
             )
             if run.returncode:
-                raise ValueError((run.stderr.strip().splitlines() or ["Entpacken fehlgeschlagen"])[0])
+                raise ValueError((run.stderr.strip().splitlines() or ["extraction failed"])[0])
             tmp.chmod(0o755)
             tmp.rename(target)
         except BaseException:
@@ -388,10 +388,10 @@ class Handler(BaseHTTPRequestHandler):
                 body = self.engine.status()
             elif u.path == "/note-pdf":
                 if a["path"] not in {f["path"] for f in self.engine.snap.files if f["kind"] == "note"}:
-                    raise ValueError("keine bekannte Notiz")
+                    raise ValueError("unknown note")
                 body = {"path": note_to_pdf(a["path"])}
             else:
-                code, body = 404, {"error": "unbekannt"}
+                code, body = 404, {"error": "not found"}
         except Exception as e:
             code, body = 500, {"error": f"{type(e).__name__}: {e}"}
         body["ms"] = round((time.perf_counter() - t) * 1000, 1)

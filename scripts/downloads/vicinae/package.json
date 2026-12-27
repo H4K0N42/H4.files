@@ -2,7 +2,7 @@
   "$schema": "https://raw.githubusercontent.com/vicinaehq/vicinae/refs/heads/main/extra/schemas/extension.json",
   "name": "download-search",
   "title": "Downloads",
-  "description": "Downloads nach Inhalt durchsuchen",
+  "description": "Search downloads by content",
   "categories": ["Productivity"],
   "license": "MIT",
   "author": "hagen",
@@ -10,10 +10,10 @@
   "commands": [
     {
       "name": "search",
-      "title": "Downloads durchsuchen",
+      "title": "Search Downloads",
       "subtitle": "Downloads",
-      "description": "Sucht in Downloads und Downloads++ nach Name, Text und Bildinhalt",
-      "keywords": ["downloads", "dateien", "suche", "bilder"],
+      "description": "Search Downloads and Downloads++ by name, text and image content",
+      "keywords": ["downloads", "files", "search", "images"],
       "mode": "view"
     }
   ],
