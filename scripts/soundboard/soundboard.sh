@@ -16,3 +16,9 @@ trap '' HUP
 
 paplay --volume="$VOLUME" --device=SoundboardSink "$FILE" &
 paplay --volume="$VOLUME" --device=@DEFAULT_SINK@ "$FILE" &
+
+# Inode and mtime survive renaming and moving, so stats.sh can still find the clip.
+if ID=$(stat -c '%i:%Y' "$FILE"); then
+  mkdir -p ~/.local/state/soundboard
+  printf '%s\t%s\t%s\n' "$(date +%Y-%m-%dT%H:%M:%S%z)" "$ID" "${1#/}" >>~/.local/state/soundboard/plays.tsv
+fi

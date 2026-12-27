@@ -28,6 +28,7 @@ CLOSE_PIXELS = 40
 BEFORE_START_PIXELS = 120
 EDGE_PIXELS = 12
 EDGE_ZOOM = 0.08
+SLIVER = 0.04
 MIN_LENGTH = 0.05
 CLICK_PIXELS = 5
 DRAG_PIXELS = 15
@@ -72,7 +73,7 @@ class Timeline(QWidget):
     cut = Signal(float, float)
     restored = Signal(object)
     recut = Signal(object, object)
-    painted = Signal(int, float, float)
+    painted = Signal(int, object, bool)
     viewed = Signal()
 
     def __init__(self, editing=False, row_height=44):
@@ -94,6 +95,7 @@ class Timeline(QWidget):
         self.lifting = []
         self.moved_rim = None
         self.painting = None
+        self.unmuting = []
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
         self.setMouseTracking(True)
 
@@ -158,10 +160,21 @@ class Timeline(QWidget):
         distance, cut, side = min(rims, default=(EDGE_PIXELS, None, None))
         return (cut, side) if distance < EDGE_PIXELS else None
 
-    def _lifted(self, start, end):
-        """What a drag takes back of the cuts; one that only overlaps the rim of a cut makes it longer instead."""
+    def _muted(self, track):
+        combined = self.session.names is TRACK_NAMES
+        muted = []
+        for start, end, enabled in self._spans(*self.range):
+            if audible(enabled, track, combined):
+                continue
+            if muted and muted[-1][1] == start:
+                start = muted.pop()[0]
+            muted.append((start, end))
+        return muted
+
+    def _lifted(self, start, end, regions):
+        """What a drag takes back of the regions; one that only overlaps the rim of one makes it longer instead."""
         lifted = []
-        for first, last in self._cuts_in_reach():
+        for first, last in regions:
             overlap = self.x(min(end, last)) - self.x(max(start, first))
             if overlap <= 0:
                 continue
@@ -169,7 +182,8 @@ class Timeline(QWidget):
             if overlap / (self.x(last) - self.x(first)) >= 0.8:
                 lifted.append((first, last))
             elif overlap > CLOSE_PIXELS or outside <= 5:
-                lifted.append((max(start, first), min(end, last)))
+                low, high = max(start, first), min(end, last)
+                lifted.append((first if low - first <= SLIVER else low, last if last - high <= SLIVER else high))
         return lifted
 
     def mousePressEvent(self, event):
@@ -205,13 +219,15 @@ class Timeline(QWidget):
         kind, origin = self.drag
         if kind == "cut":
             self.cutting = tuple(sorted((self.time(origin), self.time(x))))
-            self.lifting = self._lifted(*self.cutting)
+            self.lifting = self._lifted(*self.cutting, self._cuts_in_reach())
         elif self._is_click(kind, x):
             self.range = self.before
             self.moved_rim = self.painting = None
+            self.unmuting = []
         elif kind == "paint":
             low, high = self.range
             self.painting = tuple(min(max(t, low), high) for t in sorted((self.time(self.pressed), self.time(x))))
+            self.unmuting = self._lifted(*self.painting, self._muted(origin))
         elif kind == "rim":
             cut, side = origin
             now = self.time(self.x(cut[side]) + x - self.pressed)
@@ -247,11 +263,13 @@ class Timeline(QWidget):
         elif self._is_click(kind, event.position().x()):
             self.range = self.before
             self.moved_rim = self.painting = None
+            self.unmuting = []
             self._click(self.pressed)
         elif kind == "paint":
             chosen, self.painting = self.painting, None
+            unmuted, self.unmuting = self.unmuting, []
             if chosen:
-                self.painted.emit(origin, *chosen)
+                self.painted.emit(origin, unmuted or [chosen], bool(unmuted))
         elif kind == "rim":
             moved, self.moved_rim = self.moved_rim, None
             if moved:
@@ -382,16 +400,15 @@ class Timeline(QWidget):
         return np.maximum.reduceat(env, np.minimum(places.astype(int), len(env) - 1))
 
     def _paint_switch(self, painter):
-        track, (first, last) = self.drag[1], self.painting
-        combined = self.session.names is TRACK_NAMES
-        on = not audible(self._spans(self.time(self.pressed), self.limits[1])[0][2], track, combined)
-        color = QColor(track_color(track) if on else UNUSED)
+        track = self.drag[1]
+        color = QColor(track_color(track) if self.unmuting else UNUSED)
         painter.setPen(QPen(color, 2))
         color.setAlpha(90)
         painter.setBrush(color)
-        painter.drawRect(
-            QRectF(self.x(first), self.row_height * track + 2, self.x(last) - self.x(first), self.row_height - 4)
-        )
+        for first, last in self.unmuting or [self.painting]:
+            painter.drawRect(
+                QRectF(self.x(first), self.row_height * track + 2, self.x(last) - self.x(first), self.row_height - 4)
+            )
 
     def _paint_fades(self, painter):
         painter.save()

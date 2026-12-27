@@ -4,7 +4,6 @@ import os
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from dataclasses import dataclass, field
@@ -47,6 +46,7 @@ CONTEXT_SECONDS = 5
 TAIL_SECONDS = 1.5
 FOUND_CLIPS = 5
 RIM_SECONDS = 0.1
+SPLICE_SECONDS = 0.1
 FADE_SECONDS = 0.2
 PADDING = 0.15
 PICK_GUIDE = "Select text to choose a passage. Click a word to listen from there."
@@ -79,9 +79,7 @@ class Passage:
     def restore(self, regions):
         self.cuts = audio.without(self.cuts, regions)
 
-    def switch(self, track, start, end, combined):
-        """Turns one track on or off between two moments, whichever changes something at the first one."""
-        on = not audio.audible(audio.spans(start, end, self.tracks, self.zones)[0][2], track, combined)
+    def switch(self, track, start, end, on, combined):
         # At the rim it goes on behind it, so that moving the rim later does not leave a gap.
         start = -math.inf if start <= self.start + RIM_SECONDS else start
         end = math.inf if end >= self.end - RIM_SECONDS else end
@@ -151,6 +149,39 @@ class Jobs(QObject):
         threading.Thread(target=target, daemon=True).start()
 
 
+class Feed(threading.Thread):
+    """Hands the sound over in small blocks, so that what has not been heard yet can still be exchanged."""
+
+    def __init__(self, pipe, sound):
+        super().__init__(daemon=True)
+        self.pipe, self.sound = pipe, sound
+        self.at = self.fed = 0
+        self.finished = False
+        self.lock = threading.Lock()
+
+    def run(self):
+        with contextlib.suppress(OSError), self.pipe:
+            while block := self._next():
+                self.pipe.write(block)
+                self.pipe.flush()
+
+    def _next(self):
+        with self.lock:
+            block = self.sound[self.at : self.at + audio.RATE // 50]
+            self.at += len(block)
+            self.fed += len(block)
+            self.finished = not len(block)
+        return block.tobytes()
+
+    def exchange(self, sound, since):
+        """Goes on with `sound`, which begins where `since` frames had been handed over."""
+        with self.lock:
+            if self.finished:
+                return False
+            self.sound, self.at = sound, self.fed - since
+            return True
+
+
 class Player(QObject):
     moved = Signal(object)
 
@@ -158,7 +189,7 @@ class Player(QObject):
         super().__init__()
         self.process = None
         self.stretcher = None
-        self.file = None
+        self.feed = None
         self.parts = []
         self.timer = QTimer(self, interval=30)
         self.timer.timeout.connect(self._tick)
@@ -167,19 +198,19 @@ class Player(QObject):
         self.stop()
         if not len(sound):
             return
-        self.file = tempfile.NamedTemporaryFile(prefix="clipper-")
-        self.file.write(sound.tobytes())
-        self.file.flush()
-        command = ["pw-cat", "--playback", "--raw", "--rate", str(audio.RATE), "--channels", "2", "--format", "f32"]
+        command = ["pw-cat", "--playback", "--raw", "--rate", str(audio.RATE), "--channels", "2", "--format", "f32", "-"]
         self.parts, self.speed, self.began = parts, speed, time.monotonic()
+        pipes = {"stdin": subprocess.PIPE, "stderr": subprocess.DEVNULL}
         if speed == 1:
-            self.process = subprocess.Popen([*command, self.file.name], stderr=subprocess.DEVNULL)
+            self.process = subprocess.Popen(command, **pipes)
         else:
-            stretch = ["ffmpeg", "-nostdin", "-v", "error", *audio.raw(), "-i", self.file.name]
+            stretch = ["ffmpeg", "-nostdin", "-v", "error", *audio.raw(), "-i", "-"]
             stretch += ["-af", f"atempo={speed}", *audio.raw(), "-"]
-            self.stretcher = subprocess.Popen([*map(str, stretch)], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
-            self.process = subprocess.Popen([*command, "-"], stdin=self.stretcher.stdout, stderr=subprocess.DEVNULL)
+            self.stretcher = subprocess.Popen([*map(str, stretch)], stdout=subprocess.PIPE, **pipes)
+            self.process = subprocess.Popen(command, **{**pipes, "stdin": self.stretcher.stdout})
             self.stretcher.stdout.close()
+        self.feed = Feed((self.stretcher or self.process).stdin, sound)
+        self.feed.start()
         self.timer.start()
 
     @property
@@ -191,23 +222,37 @@ class Player(QObject):
             for process in filter(None, (self.process, self.stretcher)):
                 process.kill()
                 process.wait()
-            self.process = self.stretcher = None
-            self.file.close()
+            self.process = self.stretcher = self.feed = None
             self.timer.stop()
             self.moved.emit(None)
+
+    def ahead(self):
+        """How many frames cannot be changed anymore, and the moment they reach to."""
+        if not self.playing or self.speed != 1 or not self.parts:
+            return None
+        fed = self.feed.fed
+        return fed, self._moment(fed / audio.RATE)
+
+    def splice(self, sound, parts, fed):
+        """Replaces everything after the first `fed` frames without interrupting the playback."""
+        if not self.feed.exchange(sound, fed):
+            return False
+        moment = self._moment(fed / audio.RATE)
+        self.parts = [(start, min(end, moment)) for start, end in self.parts if start < moment] + parts
+        return True
+
+    def _moment(self, passed):
+        for start, end in self.parts:
+            if passed <= end - start:
+                break
+            passed -= end - start
+        return min(start + passed, end)
 
     def _tick(self):
         if self.process.poll() is not None:
             self.stop()
-        else:
-            passed = (time.monotonic() - self.began) * self.speed
-            if not self.parts:
-                return
-            for start, end in self.parts:
-                if passed <= end - start:
-                    break
-                passed -= end - start
-            self.moved.emit(min(start + passed, end))
+        elif self.parts:
+            self.moved.emit(self._moment((time.monotonic() - self.began) * self.speed))
 
 
 class Window(QWidget):
@@ -241,6 +286,7 @@ class Window(QWidget):
         self.confirmed = False
         self.free = False
         self.resume_at = None
+        self.changed_at = None
         self.matches = (None, [])
 
         self.setObjectName("window")
@@ -585,7 +631,9 @@ class Window(QWidget):
 
     def _wanted(self, start, end):
         """New clips are always loaded, older ones only until the list on the left is full."""
-        if not self.session or end > self.session.start or any(s.covers(start) for s in self.sessions):
+        if not self.session:
+            return not self.sessions
+        if end > self.session.start or any(s.covers(start) for s in self.sessions):
             return True
         return len(self.sessions) - self.sessions.index(self.session) < self.clip_list.rows
 
@@ -1004,7 +1052,7 @@ class Window(QWidget):
         """After moving the end of a long passage, only its ending is worth hearing again."""
         return end - TAIL_SECONDS if start == passage.start and end - start > TAIL_SECONDS + 0.5 else start
 
-    def _change(self, passages, action, listen_from=None):
+    def _change(self, passages, action, listen_from=None, changed_at=None):
         self.session.history.remember()
         for passage in passages:
             before = self._words_inside(passage)
@@ -1016,31 +1064,54 @@ class Window(QWidget):
         chosen = passages[0]
         if chosen is self.active:
             self._activate(chosen)
-            self._play_passage(chosen, listen_from or 0)
+            if not self._play_on(chosen, changed_at):
+                self._play_passage(chosen, listen_from or 0)
         else:
             self._listen(chosen)
+
+    def _untouched(self, passage, changed_at):
+        """What the player has already taken, if it plays the passage and has not come to the change yet."""
+        ahead = None if self.free or changed_at is None else self.player.ahead()
+        return ahead if ahead and passage.start <= ahead[1] < changed_at - SPLICE_SECONDS else None
+
+    def _play_on(self, passage, changed_at):
+        ahead = self._untouched(passage, changed_at)
+        if not ahead:
+            return False
+        fed, moment = ahead
+        sound = audio.limit(self.session.mix(moment, passage.end, passage.tracks, passage.cuts, passage.zones), 1)
+        return self.player.splice(sound, audio.kept(moment, passage.end, passage.cuts), fed)
 
     def _cut(self, start, end):
         candidates = [self.active] if self.active else self.session.passages
         touched = [p for p in candidates if p.start < end and start < p.end]
         if touched:
-            self._change(touched, lambda p: p.cut(start, end))
+            self._change(touched, lambda p: p.cut(start, end), changed_at=start)
         else:
             self.guide.setText("Select a passage first to cut something out.")
 
     def _restore(self, regions):
         if self.active:
-            self._change([self.active], lambda p: p.restore(regions))
+            self._change([self.active], lambda p: p.restore(regions), changed_at=min(regions)[0])
 
-    def _switch_track(self, track, start, end):
+    def _track_switch(self, track, regions, on):
         combined = self.session.names is audio.TRACK_NAMES
-        self._change([self.active], lambda p: p.switch(track, start, end, combined), start - 1)
+
+        def switch(passage):
+            for start, end in regions:
+                passage.switch(track, start, end, on, combined)
+
+        return switch
+
+    def _switch_track(self, track, regions, on):
+        start = min(regions)[0]
+        self._change([self.active], self._track_switch(track, regions, on), start - 1, start)
         for _, _, tracks in self.active.zones:
             for missing in audio.heard(tracks) - set(self.session.words):
                 self._transcribe(self.session, missing)
 
     def _recut(self, old, new):
-        self._change([self.active], lambda p: p.recut(old, new), new[0] - 1)
+        self._change([self.active], lambda p: p.recut(old, new), new[0] - 1, min(old[0], new[0]))
 
     def _undo(self, back):
         focused = self.focusWidget()
@@ -1138,7 +1209,7 @@ class Window(QWidget):
         self.session.history.future.clear()
         self._show_edges()
         self.edit_timeline.setFocus()
-        self.confirmed, self.resume_at = False, None
+        self.confirmed, self.resume_at, self.changed_at = False, None, None
         name, used = self.corrections.apply(passage.words)
         self.name.setText(name)
         self.learned.setText("Learned: " + ", ".join(f"{h} → {m} ({n}×)" for h, m, n in used))
@@ -1195,26 +1266,26 @@ class Window(QWidget):
 
         self._edit(change)
 
-    def _edit(self, action):
+    def _edit(self, action, changed_at=None):
         self.session.history.remember()
         action(self.passage)
         self._show_edges()
-        self._changed()
+        self._changed(changed_at)
 
     def _edit_cut(self, start, end):
-        self._edit(lambda passage: passage.cut(start, end))
+        self._edit(lambda passage: passage.cut(start, end), start)
 
     def _edit_restore(self, cuts):
-        self._edit(lambda passage: passage.restore(cuts))
+        self._edit(lambda passage: passage.restore(cuts), min(cuts)[0])
 
-    def _edit_switch_track(self, track, start, end):
-        combined = self.session.names is audio.TRACK_NAMES
+    def _edit_switch_track(self, track, regions, on):
+        start = min(regions)[0]
         self.resume_at = max(self.passage.start, start - 1)
-        self._edit(lambda passage: passage.switch(track, start, end, combined))
+        self._edit(self._track_switch(track, regions, on), start)
 
     def _edit_recut(self, old, new):
         self.resume_at = max(self.passage.start, new[0] - 1)
-        self._edit(lambda passage: passage.recut(old, new))
+        self._edit(lambda passage: passage.recut(old, new), min(old[0], new[0]))
 
     def _adjust(self, start, end):
         def move(passage):
@@ -1229,9 +1300,13 @@ class Window(QWidget):
             self._show_fades()
         self._changed()
 
-    def _changed(self):
+    def _changed(self, changed_at=None):
         self.confirmed = False
-        self.player.stop()
+        if self._untouched(self.passage, changed_at):
+            self.changed_at = min(changed_at, self.changed_at or changed_at)
+        else:
+            self.changed_at = None
+            self.player.stop()
         self.render_id += 1
         self.sound = None
         self._can_save(False)
@@ -1251,7 +1326,9 @@ class Window(QWidget):
         def done(sound, error):
             if current != self.render_id:
                 return
+            changed_at, self.changed_at = self.changed_at, None
             if error:
+                self.player.stop()
                 self.confirmed = False
                 self.error.setText(str(error))
                 return
@@ -1263,10 +1340,12 @@ class Window(QWidget):
             if self.confirmed:
                 self.confirmed = False
                 self._save()
-            elif resume_at:
-                self._edit_seek(resume_at)
+            elif ahead := self._untouched(passage, changed_at):
+                self._play_rendered(ahead[1], ahead[0])
+            elif resume_at or changed_at:
+                self._edit_seek(resume_at or max(start, changed_at - 1))
             else:
-                self.player.play(sound, self.parts)
+                self._play_rendered(start)
 
         self.jobs.run(lambda: audio.render(session.mix(start, end, tracks, cuts, zones), fade), done)
 
@@ -1274,17 +1353,25 @@ class Window(QWidget):
         if self.player.playing:
             self.player.stop()
         elif self.sound is not None:
-            self.player.play(self.sound, self.parts)
+            self._play_rendered(self.passage.start)
+
+    def _play_rendered(self, moment, fed=None):
+        parts = audio.after(self.parts, moment)
+        length = sum(end - start for start, end in parts)
+        if not parts:
+            return
+        sound = self.sound[-round(length * audio.RATE) :]
+        if fed is None or not self.player.splice(sound, parts, fed):
+            self.free = False
+            self.player.play(sound, parts)
 
     def _edit_seek(self, moment):
         passage = self.passage
         if not passage.start <= moment < passage.end:
             self._play_raw(moment, self.edit_timeline.limits[1], passage.tracks)
+            self.free = True
         elif self.sound is not None:
-            parts = audio.after(self.parts, moment)
-            length = sum(end - start for start, end in parts)
-            if parts:
-                self.player.play(self.sound[-round(length * audio.RATE) :], parts)
+            self._play_rendered(moment)
 
     def _save_and_delete(self):
         self._save(then=self._delete)

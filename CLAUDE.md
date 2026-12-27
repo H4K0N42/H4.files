@@ -132,6 +132,10 @@ moves it across) are launched from `config/niri/startup.kdl`, as is `soundboard/
 shell script, not Python, that builds PipeWire null-sink/loopback routing via `pactl`).
 `scripts/external/niri_tweaks` is a git submodule (upstream `heyoeyo/niri_tweaks`).
 
+`soundboard/soundboard.sh <clip>` is the only way clips get played (`quick.sh` = fzf on Super+S, autoclip,
+hotkeys), so it logs every play to `~/.local/state/soundboard/plays.tsv` (time, inode:mtime, path).
+`stats.sh` counts them and follows renamed clips through inode and mtime.
+
 `autoclip` (`autoclip/run.sh`, launched from `startup.kdl`; `--dry-run` only prints) transcribes the mic
 (`easyeffects_source`) and Discord (`WEBRTC VoiceEngine`) and plays a clip through
 `soundboard/soundboard.sh` when a phrase from its `clips.json` is said. It uses the speech models T3 Code
