@@ -32,6 +32,7 @@
 
     kernel.sysctl = {
       "vm.swappiness" = 10;
+      "kernel.sysrq" = 1;
     };
   };
 
