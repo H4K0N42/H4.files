@@ -1,5 +1,25 @@
 {
   "nodes": {
+    "badlion-client": {
+      "inputs": {
+        "nixpkgs": [
+          "nixpkgs"
+        ]
+      },
+      "locked": {
+        "lastModified": 1798429931,
+        "narHash": "sha256-AKRyUxFSllUWQzieI2OxK2Jfbn+Oi0xmbR0W5RU74oQ=",
+        "owner": "H4K0N42",
+        "repo": "BadlionClient-nix",
+        "rev": "f4a113f188714cc0851d716b4d1a230853b46c62",
+        "type": "github"
+      },
+      "original": {
+        "owner": "H4K0N42",
+        "repo": "BadlionClient-nix",
+        "type": "github"
+      }
+    },
     "home-manager": {
       "inputs": {
         "nixpkgs": [
@@ -125,6 +145,7 @@
     },
     "root": {
       "inputs": {
+        "badlion-client": "badlion-client",
         "home-manager": "home-manager",
         "nixpkgs": "nixpkgs",
         "nixpkgs-2605": "nixpkgs-2605",

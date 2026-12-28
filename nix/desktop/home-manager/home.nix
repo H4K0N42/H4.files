@@ -265,6 +265,7 @@ in
       unstable.yt-dlp
       unstable.claude-code
       noctalia-shell-v4
+      inputs.badlion-client.packages.${pkgs.stdenv.hostPlatform.system}.default
       # unstable.winboat
     ];
 
