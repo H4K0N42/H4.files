@@ -49,6 +49,7 @@
           vicinae.homeManagerModules.default
           ./home.nix
           ./downloads.nix
+          ./clipper.nix
           ./script-envs.nix
         ];
         extraSpecialArgs = {

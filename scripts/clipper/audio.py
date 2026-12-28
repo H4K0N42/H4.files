@@ -9,6 +9,8 @@ from pathlib import Path
 
 import numpy as np
 
+import spelling
+
 RATE = 48000
 ENV_RATE = 100
 ENV_STEP = RATE // ENV_RATE
@@ -399,7 +401,8 @@ class Session:
         speech = ffmpeg(*raw(), "-i", "-", *raw(16000, 1), "-", data=data).stdout
         worker = ["nice", sys.executable, Path(__file__).with_name("transcribe.py")]
         output = subprocess.run(worker, input=speech, capture_output=True, check=True).stdout
-        fresh = [(text, t0 + cut, t1 + cut) for text, t0, t1 in json.loads(output)]
+        rules = spelling.load()
+        fresh = [(spelling.respell(text, rules), t0 + cut, t1 + cut) for text, t0, t1 in json.loads(output)]
         return [word for word in known if word[1] < cut] + fresh
 
 

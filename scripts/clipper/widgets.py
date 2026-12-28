@@ -5,8 +5,9 @@ from datetime import datetime
 import numpy as np
 from PySide6.QtCore import QPoint, QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPainterPath, QPen, QPixmap, QPolygonF, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextOption
-from PySide6.QtWidgets import QScrollBar, QTextEdit, QWidget
+from PySide6.QtWidgets import QMenu, QScrollBar, QTextEdit, QWidget
 
+import spelling
 import style
 from audio import ENV_RATE, TRACK_NAMES, audible, heard, spans, without
 
@@ -479,6 +480,7 @@ def to_lines(session, tracks):
 class Transcript(QTextEdit):
     picked = Signal(list)
     seek = Signal(float)
+    misheard = Signal(str)
 
     def __init__(self):
         super().__init__(readOnly=True, undoRedoEnabled=False)
@@ -639,6 +641,18 @@ class Transcript(QTextEdit):
 
     def mouseDoubleClickEvent(self, event):
         self.mousePressEvent(event)
+
+    def contextMenuEvent(self, event):
+        position = self.cursorForPosition(event.pos()).position()
+        for start, end, word in self.words:
+            if not start <= position <= end:
+                continue
+            for part in spelling.WORD.finditer(word[0]):
+                if part.start() <= position - start <= part.end():
+                    menu = QMenu(self)
+                    menu.addAction(f"Always replace “{part[0]}” with…", lambda heard=part[0]: self.misheard.emit(heard))
+                    menu.popup(event.globalPos())
+                    return
 
     def mouseReleaseEvent(self, event):
         super().mouseReleaseEvent(event)

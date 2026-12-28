@@ -44,7 +44,6 @@ LOG_EVERY = 4 * RATE
 ANY_WORD = "*"
 EXACT, DEFAULT = "genau", "normal"
 LEVELS = {EXACT: 1.0, DEFAULT: 0.85, "locker": 0.75}
-MAX_HINTS = 30
 # German and English spellings that the speech model mixes up, reduced to one sound. The order matters.
 SOUNDS = [
     ("sch", "S"), ("sh", "S"), ("ch", "X"), ("ck", "k"), ("ph", "f"), ("th", "s"), ("ow", "o"), ("ov", "o"), ("aw", "o"),
@@ -154,7 +153,6 @@ def to_entries(content):
 class Config:
     def __init__(self):
         self.clips = []
-        self.hints = []
         self.mtime = None
 
     def refresh(self):
@@ -179,7 +177,6 @@ class Config:
             else:
                 clips.append(Clip(phrase, words, path, level))
         self.clips = clips
-        self.hints = [clip.phrase for clip in clips if ANY_WORD not in clip.words][:MAX_HINTS]
         names = ", ".join(f'"{clip.phrase}" ({clip.level})' for clip in self.clips)
         log(f"{len(self.clips)} Auslöser: {names}")
 
@@ -319,7 +316,7 @@ class Listener:
     def _decode(self, asr, final):
         self.undecoded = 0
         start = self.end - len(self.audio) // SAMPLE_BYTES
-        result = asr.run(self.audio, timestamps="word", vocabulary=self.config.hints or None)
+        result = asr.run(self.audio, timestamps="word")
         self.text = result.text.strip()
         spoken = [(word, start + w.t0_ms * RATE // 1000) for w in result.words for word in to_words(w.text)]
 

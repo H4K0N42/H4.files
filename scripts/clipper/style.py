@@ -20,7 +20,7 @@ SUGGESTED = "#c084fc"
 
 SHEET = f"""
 QWidget {{ background: transparent; color: {TEXT}; }}
-QWidget#window, QMessageBox, QMenu {{ background: {CANVAS}; }}
+QWidget#window, QMessageBox, QInputDialog, QMenu {{ background: {CANVAS}; }}
 QFrame#side {{ background: {CANVAS}; }}
 QFrame#left {{ border-right: 1px solid {BORDER}; }}
 QFrame#card {{ background: {SURFACE}; border: 1px solid {BORDER}; border-radius: 10px; }}

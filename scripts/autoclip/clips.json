@@ -8,10 +8,26 @@
     "exakt": "freunde/enis/exakt.mp3",
     "smart": "freunde/enis/voll smart.mp3",
     "verstehe ich nicht": "freunde/enis/versteh ich nicht.mp3",
-    "versteh ich nicht": "freunde/enis/versteh ich nicht.mp3"
+    "versteh ich nicht": "freunde/enis/versteh ich nicht.mp3",
+    "einfügen": "freunde/enis/und einfügen.mp3",
+    "das geht nicht": "streamer/ohnepixel/das geht ja nicht das geht ja gar nicht.mp3",
+    "tschüss": "freunde/matti/tschüss tschüss familie gute nacht.mp3",
+    "ganz genau": "streamer/other/ja ganz genau.mp3",
+    "abgelehnt": "freunde/niklas/nö ist abgelehnt arne kann eh nichts.mp3",
+    "bin tot": "freunde/nico/bin tot fuck.mp3",
+    "dumme frage": "streamer/trymacs/eine scheißfrage das versteh ich auch nicht.mp3",
+    "bescheuert": "streamer/trymacs/hey was macht ihr da seid ihr bescheuert.mp3",
+    "das darf nicht passieren": "streamer/trymacs/nein so das darf nicht passieren what the fuck.mp3",
+    "scheiße gelabert": "streamer/trymacs/ich kannte mal einen der hat scheiße gelabert der ist jetzt tot.mp3",
+    "das war ich": "streamer/trymacs/das war ich keine ahnung ich fands irgendwie lustig sorry.mp3",
+    "amerikanischer spion": "streamer/handofblood/das ist ein amerikanischer spion.mp3"
   },
   "normal": {
-    "asozial": "streamer/huebi/das ist asozial.mp3"
+    "asozial": "streamer/huebi/das ist asozial.mp3",
+    "gebannt": "streamer/trymacs/das ist eine total dumme scheißfrage du bist gebannt.mp3",
+    "brain busted": "streamer/drachenlord/have you a brainschaden have you brain busted.mp3",
+    "brainschaden": "streamer/drachenlord/have you a brainschaden have you brain busted.mp3",
+    "ich hol * würstchen": "freunde/nico/ich hol mir kurz würstchen ich bin gleich wieder da.mp3"
   },
   "locker": {
     "bist du slow": "freunde/niklas/hää bist du slow.mp3",

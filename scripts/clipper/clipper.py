@@ -17,6 +17,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QFrame,
     QHBoxLayout,
+    QInputDialog,
     QLabel,
     QLineEdit,
     QMenu,
@@ -32,10 +33,10 @@ import audio
 import cache
 import library
 import sounds
+import spelling
 import style
 import suggest
 from controls import ClipList, ElidedLabel, FolderPicker, FoundClips, RecentFolders, SelectionBar, SuggestionBar, Toast, TrackButtons, button
-from corrections import Corrections
 from widgets import Timeline, TimelineScroll, Transcript, clock, to_lines
 
 CLIPS = Path.home() / "Videos/Clips"
@@ -49,7 +50,7 @@ RIM_SECONDS = 0.1
 SPLICE_SECONDS = 0.1
 FADE_SECONDS = 0.2
 PADDING = 0.15
-PICK_GUIDE = "Select text to choose a passage. Click a word to listen from there."
+PICK_GUIDE = "Select text to choose a passage. Click a word to listen from there, right-click it if it is always misheard."
 ADJUST_GUIDE = "Click to play from there. Drag the edges to move them. Left-drag over a track: on or off there. Right-drag: cut out."
 CUT_GUIDE = "Drag the red edges to move them. Right-drag over red brings that piece back, right-click all of it."
 
@@ -279,7 +280,6 @@ class Window(QWidget):
         self.passage = None
         self.sound = None
         self.render_id = 0
-        self.corrections = Corrections()
         self.saving = False
         self.parts = []
         self.wanted = None
@@ -434,6 +434,7 @@ class Window(QWidget):
         self.transcript = Transcript()
         self.transcript.picked.connect(self._pick_words)
         self.transcript.seek.connect(self._click_wave)
+        self.transcript.misheard.connect(self._ask_spelling)
         inner.addWidget(self.transcript)
         main.addWidget(card, 1)
         return page
@@ -508,7 +509,6 @@ class Window(QWidget):
         columns.addLayout(form, 2)
         columns.addLayout(target, 3)
         self.name = QLineEdit()
-        self.learned = QLabel(objectName="hint", wordWrap=True, textFormat=Qt.TextFormat.PlainText)
         self.folder_label = QLabel(objectName="section", textFormat=Qt.TextFormat.PlainText)
         self.folders = FolderPicker()
         self.folders.changed.connect(self._show_folder)
@@ -523,7 +523,6 @@ class Window(QWidget):
         area.setWidget(holder)
         form.addWidget(QLabel("Name", objectName="section"))
         form.addWidget(self.name)
-        form.addWidget(self.learned)
         form.addSpacing(10)
         form.addWidget(QLabel("Play automatically when someone says", objectName="section"))
         form.addWidget(self.trigger)
@@ -911,6 +910,54 @@ class Window(QWidget):
         start, end = self.session.snap(*edges, self.session.enabled, first, last)
         self._add_passage(start, end, [w[0] for w in words])
 
+    def _ask_spelling(self, heard):
+        meant, wanted = QInputDialog.getText(self, "Clipper", f"Always replace “{heard}” with:", text=heard)
+        meant = " ".join(meant.split())
+        if wanted and meant and meant != heard:
+            self._respell(heard, meant)
+
+    def _respell(self, heard, meant):
+        try:
+            before = spelling.add(heard, meant)
+        except (OSError, ValueError, AttributeError) as error:
+            QMessageBox.warning(self, "Clipper", f"{spelling.FILE.name} was not changed: {error}")
+            return
+        rule = {heard.lower(): meant}
+        changed = []
+        for session in self.sessions:
+            old = session.words
+            session.words = {
+                track: [(spelling.respell(text, rule), start, end) for text, start, end in words]
+                for track, words in old.items()
+            }
+            changed.append((session, old, dict(session.words), [(p, p.words) for p in session.passages]))
+            for passage in session.passages:
+                passage.words = library.spoken_name([spelling.respell(" ".join(passage.words), rule)]).split()
+        self._show_spelling()
+
+        def undo():
+            try:
+                spelling.write(before)
+            except OSError as error:
+                QMessageBox.warning(self, "Clipper", f"{spelling.FILE.name} was not changed: {error}")
+                return
+            for session, old, new, passages in changed:
+                # Tracks that were transcribed again in the meantime keep their new text.
+                session.words.update({track: old[track] for track in old if session.words.get(track) is new[track]})
+                for passage, words in passages:
+                    passage.words = words
+            self._show_spelling()
+
+        self.toast.offer(f"“{heard}” is now always “{meant}”", undo)
+
+    def _show_spelling(self):
+        for session in self.sessions:
+            self._store(session)
+        if self.session:
+            self.transcript.show_session(self.session)
+        if self.active and self.pages.currentIndex() == 0:
+            self._show_selection(self.active)
+
     def _pick_range(self, start, end):
         self._add_passage(start, end, self._words_between([(start, end)], self.session.enabled))
 
@@ -959,7 +1006,7 @@ class Window(QWidget):
         self.timeline.update()
 
     def _show_selection(self, passage):
-        title = self.corrections.apply(passage.words)[0]
+        title = " ".join(passage.words)
         self.selection.show_passage(title, f"{passage.length:.1f} s")
         self.wanted = title
         if title == self.matches[0]:
@@ -1209,10 +1256,7 @@ class Window(QWidget):
         self._show_edges()
         self.edit_timeline.setFocus()
         self.confirmed, self.resume_at, self.changed_at = False, None, None
-        name, used = self.corrections.apply(passage.words)
-        self.name.setText(name)
-        self.learned.setText("Learned: " + ", ".join(f"{h} → {m} ({n}×)" for h, m, n in used))
-        self.learned.setVisible(bool(used))
+        self.name.setText(" ".join(passage.words))
         self.name.setCursorPosition(0)
         self.trigger.clear()
         self.folders.reset()
@@ -1390,7 +1434,6 @@ class Window(QWidget):
                 self.error.setText(str(error))
                 return
             self.session.saved += 1
-            self._learn(passage.words, name)
             middle = (passage.start + passage.end) / 2
             if self.session.suggestions:
                 self.session.suggestions = [s for s in self.session.suggestions if not s.covers(middle)]
@@ -1413,13 +1456,6 @@ class Window(QWidget):
         self.timeline.playhead = self.position
         self.timeline.set_view(self.position - VISIBLE_SECONDS / 3, self.position + VISIBLE_SECONDS * 2 / 3)
         self.transcript.follow(self.position)
-
-    def _learn(self, words, name):
-        self.corrections.learn(words, name, library.people())
-        try:
-            self.corrections.save()
-        except OSError as error:
-            QMessageBox.warning(self, "Clipper", f"Learned corrections were not saved: {error}")
 
     def _lock(self, locked):
         self.saving = locked
