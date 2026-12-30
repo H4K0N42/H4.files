@@ -120,7 +120,9 @@ LED counts of the mainboard headers (header 1 = 1, header 2 = 16, the CPU fan). 
 the fan falls back to its built-in rainbow; header 1 must stay at 1 or Artemis renumbers the fan.
 
 Artemis is the official build in `~/.local/opt/artemis` (not in the repo, does not update itself),
-launched from `startup.kdl` via its `start.sh`. Its settings are in `~/.local/share/Artemis`.
+launched from `startup.kdl` via its `start.sh`. Its settings are in `~/.local/share/Artemis`. `start.sh` also runs
+`~/.local/opt/artemis-check/first_frame.py`, which stores Artemis' first frame in the OpenRGB profile `ZZv4` that
+OpenRGB loads at boot, so the lights are not black until Artemis takes over.
 
 ### Where vibe-coded programs go
 
