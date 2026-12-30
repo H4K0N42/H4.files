@@ -19,7 +19,7 @@ move_when_saved() {
       sleep 0.5
       [[ $size == "$(stat -c %s "$file")" ]] && ffprobe -v quiet "$file" || continue
       mv -n "$file" "$queue/"
-      exec ~/H4.files/scripts/clipper/run.sh 9>&-
+      exec ~/H4.files/vibes/clipper/run.sh 9>&-
     done
     sleep 0.25
   done

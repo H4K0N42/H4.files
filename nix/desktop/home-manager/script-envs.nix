@@ -1,11 +1,17 @@
 { pkgs, lib, ... }:
 let
-  scripts = ../../../scripts;
+  environments = {
+    edgewarp = ../../../scripts;
+    midivol = ../../../scripts;
+    autoclip = ../../../vibes;
+    clipper = ../../../vibes;
+    downloads = ../../../vibes;
+  };
 
   scriptEnv =
-    name:
+    name: folder:
     let
-      shell = import "${scripts}/${name}/shell.nix" { inherit pkgs; };
+      shell = import "${folder}/${name}/shell.nix" { inherit pkgs; };
       # mkShell keeps only the dev outputs of its packages, which contain no programs.
       path = lib.concatMapStringsSep ":" (package: "${package.bin or package.out}/bin") shell.buildInputs;
     in
@@ -16,7 +22,8 @@ let
     '';
 in
 {
-  home.file = lib.genAttrs' [ "autoclip" "clipper" "downloads" "edgewarp" "midivol" ] (
-    name: lib.nameValuePair ".local/share/script-envs/${name}" { source = scriptEnv name; }
-  );
+  home.file = lib.mapAttrs' (
+    name: folder:
+    lib.nameValuePair ".local/share/script-envs/${name}" { source = scriptEnv name folder; }
+  ) environments;
 }

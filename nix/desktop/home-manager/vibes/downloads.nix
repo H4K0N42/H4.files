@@ -1,6 +1,6 @@
 { pkgs, inputs, ... }:
 let
-  src = ../../../scripts/downloads;
+  src = ../../../../vibes/downloads;
   vicinaeLib = inputs.vicinae.lib.${pkgs.stdenv.hostPlatform.system};
 
   model = path: url: hash: {

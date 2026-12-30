@@ -86,7 +86,8 @@ whether an edit needs a rebuild:
 
 1. **Copied into the Nix store** — `icons/`, `themes/`, `scripts/`, `config/ghostty`, `config/hypr`,
    `config/waybar`, `config/niri/config.kdl`, `config/niri/tilemod_config.toml`.
-   Edits here are inert until `nh home switch`. `~/scripts` is a store symlink, not the repo.
+   Edits here are inert until `nh home switch`. `~/scripts` is a store symlink, not the repo. The programs in `vibes/`
+   are not copied: they run straight from the repo.
 2. **Live symlink outside home-manager** — `~/.config/noctalia` → `config/noctalia/`. Edits take effect
    immediately, and the running shell writes back to these files (`settings.json`, `colors.json`
    routinely show up dirty in `git status`).
@@ -121,12 +122,22 @@ the fan falls back to its built-in rainbow; header 1 must stay at 1 or Artemis r
 Artemis is the official build in `~/.local/opt/artemis` (not in the repo, does not update itself),
 launched from `startup.kdl` via its `start.sh`. Its settings are in `~/.local/share/Artemis`.
 
+### Where vibe-coded programs go
+
+- Programs written by Claude get a folder of their own in `vibes/<name>/`, next to `scripts/`: `autoclip`, `clipper`,
+  `downloads`.
+- Their Nix files go into `nix/desktop/home-manager/vibes/<name>.nix` or `nix/desktop/system/vibes/<name>.nix`
+  (`gxscc` only has a Nix file). Don't add them to `home.nix` or the numbered modules, and don't give them a number.
+- New programs are written in Rust. The existing Python ones stay as they are, and so do windows in PySide6.
+- Small scripts stay in `scripts/`, even if they are vibe-coded. Files that mix the user's own and Claude's code stay
+  where they are, and so do `scripts/env.sh` and `script-envs.nix`, which both folders use.
+
 ### scripts/
 
 Each helper with Python deps is a directory containing `run.sh` + `shell.nix`; `run.sh` does
 `cd /home/hagen/scripts/<name> && ../env.sh python3 <name>.py`. `env.sh` uses the environment that
-`nix/desktop/home-manager/script-envs.nix` built from that `shell.nix` (so changing a `shell.nix` needs `nh home switch`, also for
-`clipper`), and falls back to `nix-shell` if there is none. The path is the store copy,
+`nix/desktop/home-manager/script-envs.nix` built from that `shell.nix` (so changing a `shell.nix` needs `nh home switch`, also in
+`vibes/`), and falls back to `nix-shell` if there is none. The path is the store copy,
 so **edit the repo, then `nh home switch`, then run** — running from the repo directly will use the
 old code. `midivol` (MIDI fader → per-app PipeWire volume) and `edgewarp` (outputs touch in
 `outputs.kdl`; 1 px strips on the shared edge warp the cursor to the physically matching x after niri
@@ -140,6 +151,17 @@ hotkeys), so it logs every play to `~/.local/state/soundboard/plays.tsv` (time, 
 The F8 sound (`sfx/video_speichern.mp3`) is not logged. Lines with a fourth column (a video name) were recovered from
 old recordings, so they are only a sample.
 
+Two scripts are exceptions to the store-copy rule, because they run straight from
+`~/H4.files/scripts/`; edits apply on next launch without a rebuild:
+`external/niri_tweaks/niri_tilemod.py` and `steam_autoclose.sh` (closes the Steam window on a hidden workspace while a game is focused, since
+it would throttle the in-game overlay to about 1 fps).
+
+### vibes/
+
+`run.sh` changes into `~/H4.files/vibes/<name>` and starts the program through `../../scripts/env.sh`, so edits apply on the
+next launch without a rebuild. The exceptions run from the store: the `dl` command and Vicinae extension
+of `downloads` (`nh home switch`). Start Python with `-B`, so that no `__pycache__` ends up in the repo.
+
 `autoclip` (`autoclip/run.sh`, launched from `startup.kdl`; `--dry-run` only prints) transcribes the mic
 (`easyeffects_source`) and Discord (`WEBRTC VoiceEngine`) and plays a clip through
 `soundboard/soundboard.sh` when a phrase from its `clips.json` is said. It uses the speech models T3 Code
@@ -147,17 +169,17 @@ downloads to `~/.t3/userdata/speech/models`, and writes transcripts to `~/.local
 deleted automatically). It only listens during a Discord call, detected by Discord's audio nodes; otherwise
 even the mic is unlinked. `clips.json` groups the phrases by level: `genau` compares words (`*` stands for any word),
 `normal` and `locker` compare the sound, ignoring spelling and word boundaries, so variants need no entries of their
-own. The phrases are deliberately not given to the speech model as hints, since it then hears them in similar sentences. It reads `clips.json` from the repo, not the store copy, so edits there apply
-immediately without a rebuild.
+own. The phrases are deliberately not given to the speech model as hints, since it then hears them in similar sentences. Edits to `clips.json` apply
+immediately, without a restart.
 
 `clipper` (Ctrl+F8) cuts soundboard clips out of a replay. `capture.sh` saves a normal replay, moves the
 new file to `~/Videos/Clips/Queue` and opens `clipper.py` (PySide6, tiled on DP-2; the window
-stays open when the queue is empty and picks up new files by itself). `~/Videos/Clips/0clipper.sh` links to
+stays open when the queue is empty and picks up new files by itself). `~/Videos/Clips/0-clipper.sh` links to
 `run.sh`; a double click starts it instead of opening an editor because of a MIME type of its own, set up by hand in
 `~/.local/share/applications/clipper.desktop` and `~/.local/share/mime/packages/clipper.xml` (not in the repo). Clips that overlap in time are joined into one timeline. Selected
 passages get the Audacity macro `Fclipedit` rebuilt in ffmpeg (`audio.py`) plus short fades, and are saved
 to `~/Documents/Soundboard/Hagen` (default `0cue`), optionally with a trigger in autoclip's `clips.json`.
-`transcribe.py` uses Cohere Transcribe 2.0 (`nix/desktop/home-manager/clipper.nix`) and falls back to Parakeet when Cohere
+`transcribe.py` uses Cohere Transcribe 2.0 (`nix/desktop/home-manager/vibes/clipper.nix`) and falls back to Parakeet when Cohere
 gets stuck repeating a word. `spelling.py` then replaces names and slang that are always misheard the same way. The list
 is `~/.local/share/clipper/spelling.json` (`right spelling: [heard, …]`, private because the repo is public), only for words that
 are never meant literally; it is also applied to cached texts. After changing the speech model, raise `SPEECH` in `cache.py`.
@@ -178,11 +200,6 @@ by comparing the waveforms; the decoded soundboard is cached in `~/.cache/clippe
 
 `downloads` sorts `~/Downloads` into `~/Downloads++` (`dl.py`) and runs a local content search over both
 (`search/`, launched from `startup.kdl`) with a Vicinae extension (`vicinae/`). The extension, the
-models and the `dl` command are declared in `nix/desktop/home-manager/downloads.nix`. The
+models and the `dl` command are declared in `nix/desktop/home-manager/vibes/downloads.nix`. The
 repo is public: index, models, logs and thumbnails belong in `~/.local/share/download-search` and
 `~/.cache/download-search`, never here.
-
-Three scripts are exceptions to the store-copy rule, because they run straight from
-`~/H4.files/scripts/`; edits apply on next launch without a rebuild: `clipper/`,
-`external/niri_tweaks/niri_tilemod.py` and `steam_autoclose.sh` (closes the Steam window on a hidden workspace while a game is focused, since
-it would throttle the in-game overlay to about 1 fps).

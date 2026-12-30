@@ -18,7 +18,7 @@ HOME = Path.home()
 MODELS = HOME / ".t3/userdata/speech/models"
 CLIP_ROOT = HOME / "Documents/Soundboard/Hagen"
 PLAYER = HOME / "scripts/soundboard/soundboard.sh"
-CONFIG = HOME / "H4.files/scripts/autoclip/clips.json"
+CONFIG = HOME / "H4.files/vibes/autoclip/clips.json"
 DRY_RUN = "--dry-run" in sys.argv
 
 # Discord only has these audio nodes while it is in a call.

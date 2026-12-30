@@ -11,7 +11,7 @@ import audio
 
 ROOT = Path.home() / "Documents/Soundboard/Hagen"
 INBOX = ROOT / "0cue"
-TRIGGERS = Path.home() / "H4.files/scripts/autoclip/clips.json"
+TRIGGERS = Path.home() / "H4.files/vibes/autoclip/clips.json"
 HIDDEN = {"0cue", "0not_active"}
 MAX_NAME_BYTES = 200
 SOUNDS = {".mp3", ".wav", ".m4a", ".ogg", ".opus", ".flac"}

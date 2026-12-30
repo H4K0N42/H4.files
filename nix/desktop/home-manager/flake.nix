@@ -52,8 +52,9 @@
         modules = [
           vicinae.homeManagerModules.default
           ./home.nix
-          ./downloads.nix
-          ./clipper.nix
+          ./vibes/downloads.nix
+          ./vibes/clipper.nix
+          ./vibes/gxscc.nix
           ./script-envs.nix
         ];
         extraSpecialArgs = {

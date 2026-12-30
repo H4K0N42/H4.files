@@ -174,7 +174,7 @@ def ask(route, **params):
     try:
         conn.sock.connect(os.path.join(os.environ["XDG_RUNTIME_DIR"], "download-search.sock"))
     except OSError:
-        raise SystemExit("Suchdienst läuft nicht. Starten: bash ~/scripts/downloads/run.sh")
+        raise SystemExit("Suchdienst läuft nicht. Starten: bash ~/H4.files/vibes/downloads/run.sh")
     conn.request("GET", f"{route}?{urlencode(params)}")
     return json.load(conn.getresponse())
 

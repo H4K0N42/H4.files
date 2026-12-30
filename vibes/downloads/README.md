@@ -21,8 +21,8 @@ und Bilder als Datei.
 - `vicinae/`: Erweiterung für die Suchoberfläche.
 - `search/load.py`: bremst den Index, sobald andere Programme CPU, GPU oder RAM brauchen.
 
-Erweiterung, Modelle und `dl` sind in `nix/desktop/home-manager/downloads.nix` deklariert, die Python-Pakete in `shell.nix`.
-Änderungen wirken nach `nh home switch`. Ollama mit `qwen3.5` wird vorausgesetzt.
+Erweiterung, Modelle und `dl` sind in `nix/desktop/home-manager/vibes/downloads.nix` deklariert, die Python-Pakete in `shell.nix`.
+Änderungen an der Python-Suche wirken beim nächsten Start, an Erweiterung, `dl`-Befehl, Modellen und `shell.nix` nach `nh home switch`. Ollama mit `qwen3.5` wird vorausgesetzt.
 
 Index und Sortierprotokolle liegen in `~/.local/share/download-search`, Vorschaubilder in `~/.cache/download-search`,
 also nie in diesem (öffentlichen) Repo.
@@ -31,5 +31,5 @@ In heruntergeladenen Ordnern mit mehr als 80 Bildern (Texturpakete) werden Bilde
 ```
 tail -f ~/.local/share/download-search/server.log
 pkill -f downloads/search/server.py    # startet nach 5 Sekunden neu
-cd ~/scripts/downloads && ../env.sh python3 search/indexer.py --retry-failed
+cd ~/H4.files/vibes/downloads && ../../scripts/env.sh python3 -B search/indexer.py --retry-failed
 ```

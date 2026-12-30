@@ -234,7 +234,7 @@ function Results({ similarTo, folder }: { similarTo?: Hit; folder?: string }) {
                 ? "No matches in this folder"
                 : "No results"
         }
-        description={error ? "bash ~/scripts/downloads/run.sh" : undefined}
+        description={error ? "bash ~/H4.files/vibes/downloads/run.sh" : undefined}
       />
       <List.Section
         title={folder ? basename(folder) : query || similarTo ? "Results" : "Newest first"}
