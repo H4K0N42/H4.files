@@ -1,8 +1,5 @@
 {
   "genau": {
-    "this is law": "freunde/niklas/hää bist du slow.mp3",
-    "is * slow": "freunde/niklas/hää bist du slow.mp3",
-    "ist * slow": "freunde/niklas/hää bist du slow.mp3",
     "nicht witzig": "streamer/huebi/nein bin ich nicht witzig.mp3",
     "witzig": "streamer/huebi/finde ich witzig.mp3",
     "exakt": "freunde/enis/exakt.mp3",
@@ -13,7 +10,6 @@
     "das geht nicht": "streamer/ohnepixel/das geht ja nicht das geht ja gar nicht.mp3",
     "tschüss": "freunde/matti/tschüss tschüss familie gute nacht.mp3",
     "ganz genau": "streamer/other/ja ganz genau.mp3",
-    "abgelehnt": "freunde/niklas/nö ist abgelehnt arne kann eh nichts.mp3",
     "bin tot": "freunde/nico/bin tot fuck.mp3",
     "dumme frage": "streamer/trymacs/eine scheißfrage das versteh ich auch nicht.mp3",
     "bescheuert": "streamer/trymacs/hey was macht ihr da seid ihr bescheuert.mp3",
@@ -26,12 +22,12 @@
     "asozial": "streamer/huebi/das ist asozial.mp3",
     "gebannt": "streamer/trymacs/das ist eine total dumme scheißfrage du bist gebannt.mp3",
     "brain busted": "streamer/drachenlord/have you a brainschaden have you brain busted.mp3",
-    "brainschaden": "streamer/drachenlord/have you a brainschaden have you brain busted.mp3",
-    "ich hol * würstchen": "freunde/nico/ich hol mir kurz würstchen ich bin gleich wieder da.mp3"
+    "brainschaden": "streamer/drachenlord/have you a brainschaden have you brain busted.mp3"
   },
   "locker": {
     "bist du slow": "freunde/niklas/hää bist du slow.mp3",
     "applaus": "0cue/ein großen applaus.mp3",
-    "trinkpause": "streamer/trymacs/ja kleine trinkpause.mp3"
+    "trinkpause": "streamer/trymacs/ja kleine trinkpause.mp3",
+    "ich hol * würstchen": "freunde/nico/ich hol mir kurz würstchen ich bin gleich wieder da.mp3"
   }
 }
