@@ -125,7 +125,7 @@ UNITS = (MEBIBYTE, 1e6)
 class Popup(QFrame):
     """Two speeds, each in both units, below the button that opened it."""
 
-    def __init__(self, parent, title, values, done, automatic=None, yields=None):
+    def __init__(self, parent, title, values, done, automatic=None):
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -146,11 +146,6 @@ class Popup(QFrame):
             self.automatic.setChecked(automatic)
             self.automatic.toggled.connect(self._enable)
             layout.addWidget(self.automatic, 2, 0, 1, 5)
-        self.yields = None
-        if yields is not None:
-            self.yields = Switch("Yield to other devices")
-            self.yields.setChecked(yields)
-            layout.addWidget(self.yields, 2, 0, 1, 5)
         self.fields = []
         for i, (label, value) in enumerate(zip(("Download", "Upload"), values)):
             layout.addWidget(QLabel(label), 3 + i, 0)
@@ -207,8 +202,7 @@ class Popup(QFrame):
 
     def apply(self):
         values = [self._rate(pair[0], UNITS[0]) for pair in self.fields]
-        switch = self.automatic or self.yields
-        self.done([value or None for value in values], bool(switch and switch.isChecked()))
+        self.done([value or None for value in values], bool(self.automatic and self.automatic.isChecked()))
         self.close()
 
 
@@ -244,7 +238,7 @@ class Row(QFrame):
         layout.addWidget(self.up)
         layout.addSpacing(12)
         self.priority = Priority()
-        self.priority.chosen.connect(lambda level: self.change(priority=level))
+        self.priority.chosen.connect(self.choose)
         layout.addWidget(self.priority)
         self.limit = button("", self.edit_limit, "limit")
         self.limit.setFixedWidth(LIMIT)
@@ -260,21 +254,23 @@ class Row(QFrame):
     def change(self, **fields):
         self.window_.service.send(cmd="rule", app=self.key, name=self.app["name"], **fields)
 
+    def choose(self, level):
+        if level != "low":
+            self.change(priority=level)
+        elif self.app["priority"] != "low":
+            self.change(priority=level, yields=False)
+        elif self.window_.line.get("router"):
+            self.change(yields=not self.app["yields"])
+
     def toggle_block(self):
         self.change(blocked=not self.app["blocked"])
 
     def edit_limit(self):
-        offered = self.app["priority"] == "low" and self.window_.line.get("router")
-
-        def done(values, yields):
-            self.change(down=values[0], up=values[1], **({"yields": yields} if offered else {}))
-
         popup = Popup(
             self.window_,
             f"Limit {self.name.text()}",
             (self.app["down"], self.app["up"]),
-            done,
-            yields=self.app["yields"] if offered else None,
+            lambda values, _: self.change(down=values[0], up=values[1]),
         )
         popup.open_below(self.limit)
 
@@ -294,7 +290,7 @@ class Row(QFrame):
         self.app = app
         self.down.show_rate(app["rate"][0])
         self.up.show_rate(app["rate"][1])
-        self.priority.show_level(app["priority"], app["effective"])
+        self.priority.show_level(app["priority"], app["effective"], app.get("yields") and self.window_.line.get("router"))
         self.priority.setVisible(not app["blocked"])
         self.limit.setVisible(not app["blocked"])
 

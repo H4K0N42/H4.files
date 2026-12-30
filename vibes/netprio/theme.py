@@ -22,6 +22,7 @@ BLUE = "#7c9bff"
 GREEN = "#34d399"
 WARNING = "#fbbf24"
 ERROR = "#f87171"
+ERROR_FIELD = "#3a1616"
 
 SHEET = f"""
 QWidget {{ background: transparent; color: {TEXT}; }}

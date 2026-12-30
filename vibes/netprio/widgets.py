@@ -56,14 +56,16 @@ class Priority(QWidget):
         super().__init__()
         self.value = "normal"
         self.effective = "normal"
+        self.yields = False
         self.hovered = None
         self.setFixedSize(272, 30)
         self.setMouseTracking(True)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-    def show_level(self, value, effective):
-        if (value, effective) != (self.value, self.effective):
-            self.value, self.effective = value, effective
+    def show_level(self, value, effective, yields):
+        yields = value == "low" and bool(yields)
+        if (value, effective, yields) != (self.value, self.effective, self.yields):
+            self.value, self.effective, self.yields = value, effective, yields
             self.update()
 
     def _box(self, i):
@@ -99,9 +101,9 @@ class Priority(QWidget):
             box = self._box(i)
             if level == self.value:
                 painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(QColor(theme.PRESSED))
+                painter.setBrush(QColor(theme.ERROR_FIELD if self.yields else theme.PRESSED))
                 painter.drawRoundedRect(box, 6, 6)
-                painter.setPen(QColor(LEVEL_COLORS[level]))
+                painter.setPen(QColor(theme.ERROR if self.yields else LEVEL_COLORS[level]))
             elif level == self.effective:
                 painter.setPen(QColor(theme.PRIMARY))
                 painter.setBrush(Qt.BrushStyle.NoBrush)
