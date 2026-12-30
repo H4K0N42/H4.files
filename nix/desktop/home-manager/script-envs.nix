@@ -6,6 +6,7 @@ let
     autoclip = ../../../vibes;
     clipper = ../../../vibes;
     downloads = ../../../vibes;
+    netprio = ../../../vibes;
   };
 
   scriptEnv =

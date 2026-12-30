@@ -23,6 +23,14 @@ possible. **Never comment a one-liner** (a single option or
 statement), even if the reason isn't obvious; explain it in the reply instead. A comment is fine above a
 longer block whose purpose can't be seen from the code. Leave the user's own comments alone.
 
+## Texts in programs
+
+**No explaining texts in the UI.** No sentence below a heading, no tooltip and no hint that says what a label, button or
+field already shows ("It never gets faster than this, even when the line is free"). A short label has to be enough. Only
+show text the user needs to act, such as an error and how to fix it.
+
+Amounts of data are always binary (KiB, MiB, GiB). Speeds show MiB/s large and Mbit/s small next to it.
+
 ## Commands
 
 ```bash
@@ -57,7 +65,7 @@ selectively by appending a second list to `environment.systemPackages` / `home.p
   numbered modules: `1-config` (users, nix settings, portals), `2-boot`, `3-amd`, `4-devices`,
   `5-network`, `6-locale`, `7-packages` (system packages **and** all `services`/`programs`/
   `virtualisation` blocks — this is the largest and most-edited module), `8-ai` (ollama-rocm), plus
-  the `maccel` flake module.
+  `vibes/netprio.nix` (see `vibes/`) and the `maccel` flake module.
   The kernel is `unstable.linuxPackages`; the `nix-cachyos-kernel` input, overlay and kernel lines are
   all commented out. Docker is socket-activated, not started at boot (`2-boot`); the
   `docker compose up -d` in `startup.kdl` is what brings it up.
@@ -127,10 +135,10 @@ OpenRGB loads at boot, so the lights are not black until Artemis takes over.
 ### Where vibe-coded programs go
 
 - Programs written by Claude get a folder of their own in `vibes/<name>/`, next to `scripts/`: `autoclip`, `clipper`,
-  `downloads`.
+  `downloads`, `netprio`.
 - Their Nix files go into `nix/desktop/home-manager/vibes/<name>.nix` or `nix/desktop/system/vibes/<name>.nix`
   (`gxscc` only has a Nix file). Don't add them to `home.nix` or the numbered modules, and don't give them a number.
-- New programs are written in Rust. The existing Python ones stay as they are, and so do windows in PySide6.
+- New programs are written in Rust. The existing Python ones stay as they are.
 - Small scripts stay in `scripts/`, even if they are vibe-coded. Files that mix the user's own and Claude's code stay
   where they are, and so do `scripts/env.sh` and `script-envs.nix`, which both folders use.
 
@@ -161,8 +169,8 @@ it would throttle the in-game overlay to about 1 fps).
 ### vibes/
 
 `run.sh` changes into `~/H4.files/vibes/<name>` and starts the program through `../../scripts/env.sh`, so edits apply on the
-next launch without a rebuild. The exceptions run from the store: the `dl` command and Vicinae extension
-of `downloads` (`nh home switch`). Start Python with `-B`, so that no `__pycache__` ends up in the repo.
+next launch without a rebuild. The exceptions run from the store: the `netprio` service (`nh os switch`), and the `dl` command
+and Vicinae extension of `downloads` (`nh home switch`). Start Python with `-B`, so that no `__pycache__` ends up in the repo.
 
 `autoclip` (`autoclip/run.sh`, launched from `startup.kdl`; `--dry-run` only prints) transcribes the mic
 (`easyeffects_source`) and Discord (`WEBRTC VoiceEngine`) and plays a clip through
@@ -205,3 +213,14 @@ by comparing the waveforms; the decoded soundboard is cached in `~/.cache/clippe
 models and the `dl` command are declared in `nix/desktop/home-manager/vibes/downloads.nix`. The
 repo is public: index, models, logs and thumbnails belong in `~/.local/share/download-search` and
 `~/.cache/download-search`, never here.
+
+`netprio` gives programs bandwidth priorities and limits. The root service in `daemon/` (Rust, `nix/desktop/system/vibes/netprio.nix`, needs
+`nh os switch`) does the work; the window with tray icon (`netprio.py`) only talks to it over
+`/run/netprio/socket`. `bpf/netprio.rs` runs in the kernel, notes which process creates a socket and sorts every packet into an HTB class per
+program (`shaper.rs`), downloads through the virtual device `netprio0`. The service pings systemd's watchdog from its main loop, so nothing in
+there may block for longer than 10 seconds; when it hangs or crashes, systemd removes the traffic rules (`--cleanup`) and restarts it.
+Priorities only work while the PC itself is the bottleneck, so
+`autorate.rs` keeps the limit just below the line speed by watching pings under load. Traffic within the home network is
+neither limited nor counted. With a VPN the tunnel is shaped instead of `enp7s0`. Rules and usage are in
+`/var/lib/netprio`. `cargo test` covers the logic (needs `NETPRIO_BPF`, the compiled kernel part; the Nix build runs it too). `test.nix` tests all of it in VMs against a simulated slow line (command in its first line, about 10 minutes);
+never try changes to the service on the real network first. `theme.py` follows the dark theme of T3 Code.

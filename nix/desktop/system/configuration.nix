@@ -14,6 +14,7 @@
     ./6-locale.nix
     ./7-packages.nix
     ./8-ai.nix
+    ./vibes/netprio.nix
     inputs.maccel.nixosModules.default
   ];
 
