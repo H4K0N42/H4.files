@@ -172,7 +172,7 @@ even the mic is unlinked. `clips.json` groups the phrases by level: `genau` comp
 own. The phrases are deliberately not given to the speech model as hints, since it then hears them in similar sentences. Edits to `clips.json` apply
 immediately, without a restart.
 
-`clipper` (Ctrl+F8) cuts soundboard clips out of a replay. `capture.sh` saves a normal replay, moves the
+`clipper` (F8) cuts soundboard clips out of a replay. `capture.sh` saves a normal replay, moves the
 new file to `~/Videos/Clips/Queue` and opens `clipper.py` (PySide6, tiled on DP-2; the window
 stays open when the queue is empty and picks up new files by itself). `~/Videos/Clips/0-clipper.sh` links to
 `run.sh`; a double click starts it instead of opening an editor because of a MIME type of its own, set up by hand in
