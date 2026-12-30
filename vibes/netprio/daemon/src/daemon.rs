@@ -11,9 +11,11 @@ use crate::autorate::Autorate;
 use crate::clients::Clients;
 use crate::focus::{Focus, Window};
 use crate::kernel::FORWARDED;
+use crate::neighbours::Neighbours;
 use crate::netlink::{self, Changes};
 use crate::pinger::Pinger;
 use crate::programs::{Programs, executable, started};
+use crate::router::Router;
 use crate::shaper::{self, Priority, SLOTS, Shaper, UNLIMITED};
 use crate::store::{Rule, Store};
 use crate::{Options, Result, explain};
@@ -99,6 +101,20 @@ pub struct Daemon {
     strangers: HashSet<u64>,
     free: Vec<u32>,
     autorate: Option<Autorate>,
+    router: Option<Router>,
+    /// Whether the router has ever answered.
+    router_known: bool,
+    /// When to ask it again at the earliest, and until when its numbers are needed, in seconds since the start.
+    ask_after: f64,
+    needed_until: f64,
+    /// The modem may have got a new speed by then.
+    ask_before: f64,
+    /// What fits through the line according to the modem.
+    modem_speed: [Option<f64>; 2],
+    neighbours: Neighbours,
+    leftover: Option<[f64; 2]>,
+    /// The speed of all programs that yield to other devices.
+    yielding: [u64; 2],
     total: [u64; 2],
     /// The total at the last tick.
     measured: [u64; 2],
@@ -163,6 +179,15 @@ impl Daemon {
             strangers: HashSet::new(),
             free: (1..=SLOTS).rev().collect(),
             autorate: None,
+            router: None,
+            router_known: false,
+            ask_after: 0.0,
+            needed_until: 0.0,
+            ask_before: 0.0,
+            modem_speed: [None; 2],
+            neighbours: Neighbours::new(false),
+            leftover: None,
+            yielding: [0; 2],
             total: [0; 2],
             measured: [0; 2],
             stale: false,
@@ -205,6 +230,13 @@ impl Daemon {
         if focused && rule.priority != Priority::Critical { Priority::High } else { rule.priority }
     }
 
+    fn yields(&self, key: &str, rule: &Rule) -> bool {
+        rule.yields.unwrap_or(true)
+            && !rule.blocked
+            && self.store.settings.enabled
+            && self.priority(key, rule) == Priority::Low
+    }
+
     fn apply(&mut self, key: &str) -> Result<()> {
         let slot = self.apps.get(key).map_or(0, |app| app.slot);
         if slot == 0 {
@@ -212,11 +244,11 @@ impl Daemon {
         }
         let rule = self.store.rule(key);
         let result = if !self.store.settings.enabled {
-            self.shaper.set_class(slot, Priority::Normal, [None; 2])
+            self.shaper.set_class(slot, Priority::Normal, [None; 2], false)
         } else if rule.blocked {
             self.shaper.kernel.block(slot)
         } else {
-            self.shaper.set_class(slot, self.priority(key, &rule), [rule.down, rule.up])
+            self.shaper.set_class(slot, self.priority(key, &rule), [rule.down, rule.up], self.yields(key, &rule))
         };
         self.stale |= result.is_err();
         result
@@ -397,6 +429,7 @@ impl Daemon {
         self.pinger.forget();
         self.autorate = None;
         if let Some(device) = device {
+            self.neighbours = Neighbours::new(shaper::is_tunnel(&device));
             let learned = self.store.learned.get(&device).copied().unwrap_or_default();
             self.autorate = Some(Autorate::new(learned, shaper::link_speed(&device)));
             // First, so that nothing in the home network is slowed down meanwhile.
@@ -404,10 +437,72 @@ impl Daemon {
             self.shaper.attach(&device, self.rates())?;
             self.apply_all()?;
         }
+        self.look_for_router()
+    }
+
+    fn look_for_router(&mut self) -> Result<()> {
+        let address = shaper::gateway();
+        if address != self.router.as_ref().map(|router| router.address) {
+            self.router = address.map(Router::new).transpose()?;
+            self.router_known = false;
+            self.ask_after = 0.0;
+            self.modem_speed = [None; 2];
+            self.neighbours.forget();
+        }
         Ok(())
     }
 
+    /// Keeps the limit for the programs that yield to other devices up to date.
+    fn look_after_neighbours(&mut self) -> Result<()> {
+        let now = self.begin.elapsed().as_secs_f64();
+        self.neighbours.note(now, self.total);
+        let needed = now < self.needed_until;
+        if let Some(router) = &mut self.router {
+            match router.answer() {
+                Some(Ok(report)) => {
+                    self.router_known = true;
+                    // The modem counts what its own protocol needs as well.
+                    self.modem_speed = report.speed.map(|speed| speed.map(|speed| 0.95 * speed));
+                    self.ask_before = now + 60.0;
+                    if needed {
+                        self.neighbours.counted((report.at - self.begin).as_secs_f64(), report.counted);
+                    }
+                }
+                Some(Err(problem)) => {
+                    if self.router_known {
+                        warn!("router: {problem}");
+                    }
+                    self.ask_after = now + if self.router_known { 30.0 } else { 60.0 };
+                }
+                None => {}
+            }
+            let due = needed && self.neighbours.due(now) || !self.router_known || now >= self.ask_before;
+            if due && !router.waiting && now >= self.ask_after {
+                router.ask();
+            }
+        }
+        if let Some(autorate) = &mut self.autorate {
+            autorate.set_ceilings(self.modem_speed);
+        }
+        if !needed || self.neighbours.outdated(now) {
+            self.neighbours.forget();
+        }
+        self.leftover = self.neighbours.leftover(self.line());
+        self.shaper.set_leftover(self.leftover)
+    }
+
+    /// The speed of the whole line, no matter who uses it.
+    fn line(&self) -> [f64; 2] {
+        let rates = self.rates();
+        [0, 1].map(|way| {
+            let measured = self.autorate.as_ref().filter(|_| self.store.settings.auto);
+            let rate = measured.and_then(|autorate| autorate.directions[way].speed()).unwrap_or(rates[way]);
+            rate.min(self.modem_speed[way].unwrap_or(f64::INFINITY))
+        })
+    }
+
     fn look_for_networks(&mut self) -> Result<()> {
+        self.look_for_router()?;
         match self.shaper.device.clone() {
             Some(device) => self.shaper.set_networks(shaper::local_networks(&device)),
             None => Ok(()),
@@ -451,11 +546,17 @@ impl Daemon {
     fn tick(&mut self, number: u64, elapsed: f64) -> Result<()> {
         self.count_all()?;
         let before = std::mem::replace(&mut self.measured, self.total);
+        attempt("neighbours", self.look_after_neighbours());
+        let line = self.line();
         let Some(autorate) = self.autorate.as_mut().filter(|_| self.shaper.device.is_some()) else { return Ok(()) };
         if self.store.settings.enabled && self.store.settings.auto {
             self.pinger.lost().into_iter().for_each(|target| autorate.lost(target));
             let throughput = [0, 1].map(|way| (self.total[way] - before[way]) as f64 * 8.0 / elapsed);
-            autorate.update(throughput, self.begin.elapsed().as_secs_f64());
+            let yielding = [0, 1].map(|way| {
+                self.leftover.is_some_and(|leftover| leftover[way] < 0.75 * line[way])
+                    && self.yielding[way] as f64 * 2.0 > throughput[way]
+            });
+            autorate.update(throughput, yielding, self.begin.elapsed().as_secs_f64());
             if autorate.busy() || number.is_multiple_of(20) {
                 self.pinger.send();
             }
@@ -476,6 +577,12 @@ impl Daemon {
             let critical = self.apps.iter().filter(|(key, _)| self.store.rule(key).priority == Priority::Critical);
             critical.map(|(_, app)| app.rate[way]).sum()
         });
+        let yields = |key: &str| self.yields(key, &self.store.rule(key));
+        self.yielding =
+            [0, 1].map(|way| self.apps.iter().filter(|(key, _)| yields(key)).map(|(_, app)| app.rate[way]).sum());
+        if self.yielding.iter().any(|rate| *rate > 300_000) {
+            self.needed_until = self.begin.elapsed().as_secs_f64() + 15.0;
+        }
         if !self.clients.is_empty() {
             let state = self.state(true);
             self.clients.broadcast(&state);
@@ -487,6 +594,8 @@ impl Daemon {
         let keys: BTreeSet<&str> =
             self.apps.keys().map(|key| &**key).chain(self.store.rules.keys().map(String::as_str)).collect();
         let span = Duration::from_secs(HISTORY as u64);
+        let line = self.line();
+        let yielding = self.leftover.is_some_and(|leftover| (0..2).any(|way| leftover[way] < 0.8 * line[way]));
         let apps: Vec<Value> = keys
             .into_iter()
             .map(|key| {
@@ -503,6 +612,8 @@ impl Daemon {
                     "down": rule.down,
                     "up": rule.up,
                     "blocked": rule.blocked,
+                    "yields": rule.yields.unwrap_or(true),
+                    "yielding": yielding && self.yields(key, &rule) && app.is_some_and(|app| app.rate[0] + app.rate[1] > 300_000),
                 })
             })
             .collect();
@@ -514,9 +625,10 @@ impl Daemon {
             "settings": self.store.settings,
             "line": {
                 "device": self.shaper.device,
+                "router": self.router_known,
                 "total": self.total_history.0.back(),
                 "delay": autorate.filter(|autorate| autorate.busy()).and_then(|autorate| autorate.delay),
-                "known": autorate.map_or([true; 2], |autorate| [0, 1].map(|way| autorate.directions[way].knee.is_some())),
+                "known": autorate.map_or([true; 2], |autorate| [0, 1].map(|way| autorate.directions[way].knee.is_some() || self.modem_speed[way].is_some())),
                 "rates": if attached { self.rates().map(|rate| rate as u64) } else { [0; 2] },
             },
             "apps": apps,
@@ -566,6 +678,9 @@ impl Daemon {
         }
         if let Some(blocked) = message.get("blocked") {
             rule.blocked = flag(blocked)?;
+        }
+        if let Some(yields) = message.get("yields") {
+            rule.yields = Some(flag(yields)?);
         }
         if rule.is_default() {
             self.store.rules.remove(&key);

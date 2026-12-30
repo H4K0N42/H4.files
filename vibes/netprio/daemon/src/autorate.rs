@@ -15,6 +15,8 @@ pub const TARGETS: [[u8; 4]; 3] = [[1, 1, 1, 1], [9, 9, 9, 9], [1, 0, 0, 1]];
 
 pub struct Direction {
     floor: f64,
+    /// What the network card can do.
+    widest: f64,
     ceiling: f64,
     pub rate: f64,
     pub knee: Option<f64>,
@@ -22,13 +24,34 @@ pub struct Direction {
     recent: VecDeque<f64>,
     probe: Option<f64>,
     grown: u32,
+    /// When the current series of cuts began, the last one, and the values before it.
+    cuts: Option<Cuts>,
+}
+
+struct Cuts {
+    first: f64,
+    last: f64,
+    rate: f64,
+    knee: Option<f64>,
+    best: f64,
 }
 
 impl Direction {
     fn new(floor: f64, learned: Option<f64>, ceiling: f64) -> Self {
         let rate = learned.unwrap_or(ceiling).clamp(floor, ceiling);
         let knee = learned.map(|_| rate);
-        Self { floor, ceiling, rate, knee, best: knee.unwrap_or(0.0), recent: VecDeque::new(), probe: None, grown: 0 }
+        Self {
+            floor,
+            widest: ceiling,
+            ceiling,
+            rate,
+            knee,
+            best: knee.unwrap_or(0.0),
+            recent: VecDeque::new(),
+            probe: None,
+            grown: 0,
+            cuts: None,
+        }
     }
 
     fn observe(&mut self, throughput: f64) {
@@ -46,13 +69,37 @@ impl Direction {
         self.probe.unwrap_or(self.rate)
     }
 
+    /// The speed of the line, even while the limit is far lower because somebody else uses it.
+    pub fn speed(&self) -> Option<f64> {
+        self.knee.map(|_| self.best.max(self.rate).min(self.ceiling))
+    }
+
+    fn set_ceiling(&mut self, ceiling: Option<f64>) {
+        let ceiling = ceiling.unwrap_or(self.widest).clamp(self.floor, self.widest.max(self.floor));
+        if ceiling != self.ceiling {
+            self.ceiling = ceiling;
+            self.rate = if self.knee.is_none() { ceiling } else { self.rate.min(ceiling) };
+        }
+    }
+
     fn reached(&self) -> f64 {
         let mut sorted: Vec<f64> = self.recent.iter().copied().collect();
         sorted.sort_by(|a, b| b.total_cmp(a));
         sorted.get(1).or(sorted.first()).copied().unwrap_or(0.0).min(self.rate)
     }
 
-    fn cut(&mut self) {
+    /// It turned out that somebody else had filled the line.
+    fn undo_cuts(&mut self, now: f64) {
+        if let Some(cuts) = self.cuts.take_if(|cuts| now - cuts.first < 30.0) {
+            (self.rate, self.knee, self.best) = (cuts.rate.min(self.ceiling), cuts.knee, cuts.best);
+        }
+    }
+
+    fn cut(&mut self, now: f64) {
+        match &mut self.cuts {
+            Some(cuts) if now - cuts.last < 10.0 => cuts.last = now,
+            cuts => *cuts = Some(Cuts { first: now, last: now, rate: self.rate, knee: self.knee, best: self.best }),
+        }
         let reached = self.reached();
         let knee = self.rate.min(reached * 1.02);
         self.grown = 0;
@@ -103,6 +150,11 @@ impl Autorate {
         }
     }
 
+    /// The line cannot be faster than this, as far as anybody knows.
+    pub fn set_ceilings(&mut self, ceilings: [Option<f64>; 2]) {
+        self.directions.iter_mut().zip(ceilings).for_each(|(way, ceiling)| way.set_ceiling(ceiling));
+    }
+
     pub fn busy(&self) -> bool {
         // At the lowest limit nothing can get faster than that, but it still has to count as load to grow again.
         self.directions.iter().zip(BUSY).any(|(way, busy)| way.throughput() > busy.min(0.75 * way.rate))
@@ -147,8 +199,9 @@ impl Autorate {
         })
     }
 
-    /// Has to be called every 250 ms.
-    pub fn update(&mut self, throughput: [f64; 2], now: f64) {
+    /// Has to be called every 250 ms. A direction that yields to other devices is slow for their sake, so a delay there
+    /// says nothing about the limit.
+    pub fn update(&mut self, throughput: [f64; 2], yielding: [bool; 2], now: f64) {
         for (way, throughput) in self.directions.iter_mut().zip(throughput) {
             way.observe(throughput);
         }
@@ -157,15 +210,26 @@ impl Autorate {
             self.directions.iter_mut().for_each(|way| way.probe = None);
             return;
         }
-        let full = self.full();
-        let full_ways = |ways: &'_ mut [Direction; 2], change: fn(&mut Direction)| {
+        let mut full = self.full();
+        if yielding.contains(&true) {
+            full = [0, 1].map(|way| full[way] && !yielding[way]);
+            for way in (0..2).filter(|way| yielding[*way]) {
+                self.directions[way].undo_cuts(now);
+            }
+            if full == [false; 2] {
+                self.delays.clear();
+                self.directions.iter_mut().for_each(|way| way.probe = None);
+                return;
+            }
+        }
+        let full_ways = |ways: &'_ mut [Direction; 2], change: &dyn Fn(&mut Direction)| {
             ways.iter_mut().zip(full).filter(|(_, full)| *full).for_each(|(way, _)| change(way));
         };
         if self.idle_pings < 3 && self.base.iter().flatten().count() >= 2 {
             // Started in the middle of a download: empty the queue once to see how fast pings are without it.
             self.idle_pings = 3;
             self.cut_at = now + PAUSE;
-            full_ways(&mut self.directions, |way| way.probe = Some(way.floor.max(0.5 * way.reached())));
+            full_ways(&mut self.directions, &|way| way.probe = Some(way.floor.max(0.5 * way.reached())));
             return;
         }
         if now < self.cut_at {
@@ -176,7 +240,7 @@ impl Autorate {
             if now - self.cut_at >= PAUSE {
                 self.cut_at = now;
                 self.delays.clear();
-                full_ways(&mut self.directions, Direction::cut);
+                full_ways(&mut self.directions, &|way| way.cut(now));
                 self.useless_cuts += 1;
                 if self.useless_cuts == USELESS {
                     // The route has changed, somebody else fills the line, or nobody answers any more: measure anew.
@@ -217,7 +281,7 @@ mod tests {
             let ping = 0.012 + queue[0] / line[0] + queue[1] / line[1] + 0.002 * noise();
             pings.push(ping);
             autorate.answered(step % TARGETS.len(), ping);
-            autorate.update(throughput, now);
+            autorate.update(throughput, [false; 2], now);
         }
         let last = &pings[pings.len() - 240..];
         (autorate.directions.map(|way| way.rate), last.iter().sum::<f64>() / last.len() as f64)
@@ -263,8 +327,34 @@ mod tests {
         autorate.answered(0, 0.01);
         for step in 0..100 {
             autorate.lost(0);
-            autorate.update([0.0; 2], step as f64 / 4.0);
+            autorate.update([0.0; 2], [false; 2], step as f64 / 4.0);
         }
         assert_eq!(autorate.directions[0].rate, 80.0 * MBIT);
+    }
+
+    #[test]
+    fn starts_at_the_speed_of_the_modem_and_never_exceeds_it() {
+        let mut autorate = Autorate::new([Some(80.0 * MBIT), None], 1000.0 * MBIT);
+        autorate.set_ceilings([Some(50.0 * MBIT), Some(20.0 * MBIT)]);
+        assert_eq!(autorate.directions.each_ref().map(|way| way.limit()), [50.0 * MBIT, 20.0 * MBIT]);
+        for step in 0..400 {
+            autorate.answered(step % TARGETS.len(), 0.01);
+            autorate.update([50.0 * MBIT, 20.0 * MBIT], [false; 2], step as f64 / 4.0);
+            assert!(autorate.directions[0].limit() <= 50.0 * MBIT && autorate.directions[1].limit() <= 20.0 * MBIT);
+        }
+        autorate.set_ceilings([None; 2]);
+        assert_eq!(autorate.directions[1].limit(), 1000.0 * MBIT);
+    }
+
+    #[test]
+    fn delays_while_yielding_change_nothing() {
+        let mut autorate = Autorate::new([Some(80.0 * MBIT), Some(20.0 * MBIT)], 1000.0 * MBIT);
+        for step in 0..400 {
+            autorate.answered(step % TARGETS.len(), if step < 10 { 0.01 } else { 0.2 });
+            autorate.update([20.0 * MBIT, 0.4 * MBIT], [step >= 40, false], step as f64 / 4.0);
+            assert!(step != 39 || autorate.directions[0].limit() < 25.0 * MBIT);
+        }
+        assert_eq!(autorate.directions[0].speed(), Some(80.0 * MBIT));
+        assert_eq!(autorate.directions[0].limit(), 80.0 * MBIT);
     }
 }

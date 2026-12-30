@@ -35,6 +35,9 @@ pub struct Rule {
     pub down: Option<u64>,
     pub up: Option<u64>,
     pub blocked: bool,
+    /// To the other devices at the same line, while the priority is low. On unless switched off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub yields: Option<bool>,
 }
 
 impl Rule {

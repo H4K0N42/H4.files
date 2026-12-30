@@ -125,7 +125,7 @@ UNITS = (MEBIBYTE, 1e6)
 class Popup(QFrame):
     """Two speeds, each in both units, below the button that opened it."""
 
-    def __init__(self, parent, title, values, done, automatic=None):
+    def __init__(self, parent, title, values, done, automatic=None, yields=None):
         super().__init__(parent, Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
@@ -146,6 +146,11 @@ class Popup(QFrame):
             self.automatic.setChecked(automatic)
             self.automatic.toggled.connect(self._enable)
             layout.addWidget(self.automatic, 2, 0, 1, 5)
+        self.yields = None
+        if yields is not None:
+            self.yields = Switch("Yield to other devices")
+            self.yields.setChecked(yields)
+            layout.addWidget(self.yields, 2, 0, 1, 5)
         self.fields = []
         for i, (label, value) in enumerate(zip(("Download", "Upload"), values)):
             layout.addWidget(QLabel(label), 3 + i, 0)
@@ -202,7 +207,8 @@ class Popup(QFrame):
 
     def apply(self):
         values = [self._rate(pair[0], UNITS[0]) for pair in self.fields]
-        self.done([value or None for value in values], bool(self.automatic and self.automatic.isChecked()))
+        switch = self.automatic or self.yields
+        self.done([value or None for value in values], bool(switch and switch.isChecked()))
         self.close()
 
 
@@ -258,11 +264,17 @@ class Row(QFrame):
         self.change(blocked=not self.app["blocked"])
 
     def edit_limit(self):
+        offered = self.app["priority"] == "low" and self.window_.line.get("router")
+
+        def done(values, yields):
+            self.change(down=values[0], up=values[1], **({"yields": yields} if offered else {}))
+
         popup = Popup(
             self.window_,
             f"Limit {self.name.text()}",
             (self.app["down"], self.app["up"]),
-            lambda values, _: self.change(down=values[0], up=values[1]),
+            done,
+            yields=self.app["yields"] if offered else None,
         )
         popup.open_below(self.limit)
 
@@ -290,6 +302,8 @@ class Row(QFrame):
             state = "Blocked"
         elif app["focused"]:
             state = "Focused"
+        elif app.get("yielding"):
+            state = "Yielding"
         else:
             state = "" if app["running"] else "Not running"
         self.sub.setText(state)
@@ -673,6 +687,7 @@ class Window(QWidget):
                 known[key] = {
                     "key": key, "name": app["name"], "running": False, "focused": False, "rate": [0, 0], "seen": False,
                     "effective": "normal", "priority": "normal", "down": None, "up": None, "blocked": False,
+                    "yields": True,
                 }  # fmt: skip
         return {
             key: app

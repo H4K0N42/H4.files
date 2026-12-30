@@ -4,7 +4,7 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::io::Write as _;
-use std::net::{IpAddr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 use std::process::{Command, Stdio};
 
 use serde::{Deserialize, Serialize};
@@ -22,6 +22,8 @@ const IFB: &str = "netprio0";
 const HANDLE: u32 = 0x4e50;
 const ICMP: u32 = 3;
 const DEFAULT: u32 = 4;
+/// Holds the programs that yield to other devices.
+const YIELDING: u32 = 5;
 const FIRST_APP: u32 = 0x10;
 
 const LAN: [&str; 12] = [
@@ -109,6 +111,7 @@ struct Class {
     /// Download and upload.
     limits: [Option<u64>; 2],
     level: u32,
+    yields: bool,
 }
 
 impl Class {
@@ -117,8 +120,9 @@ impl Class {
         let ceiling = limit.unwrap_or(UNLIMITED);
         let rate = self.priority.guaranteed(line).min(ceiling);
         let cburst = limit.map_or(200_000, burst);
+        let parent = if self.yields { YIELDING } else { 1 };
         format!(
-            "class replace dev {name} parent {HANDLE:x}:1 classid {HANDLE:x}:{minor:x} htb rate {rate} ceil {ceiling} \
+            "class replace dev {name} parent {HANDLE:x}:{parent:x} classid {HANDLE:x}:{minor:x} htb rate {rate} ceil {ceiling} \
              burst 16000 cburst {cburst} prio {} quantum 6000\n",
             self.level
         )
@@ -134,6 +138,8 @@ pub struct Shaper {
     pub critical: [u64; 2],
     /// The line speeds the guaranteed shares were calculated with.
     basis: [u64; 2],
+    /// What the programs that yield to other devices may use together.
+    leftover: [u64; 2],
     networks: HashSet<Network>,
 }
 
@@ -151,6 +157,7 @@ impl Shaper {
             rates: [0; 2],
             critical: [0; 2],
             basis: [0; 2],
+            leftover: [0; 2],
             networks: HashSet::new(),
         })
     }
@@ -163,6 +170,7 @@ impl Shaper {
         self.applied.clear();
         self.rates = [0; 2];
         self.basis = [0; 2];
+        self.leftover = [0; 2];
     }
 
     pub fn attach(&mut self, device: &str, rates: [f64; 2]) -> Result<()> {
@@ -189,10 +197,11 @@ impl Shaper {
         writeln!(lines, "qdisc replace dev {device} parent {HANDLE:x}:2 fq_codel")?;
         execute("tc", "-batch -", Some(&lines))?;
         self.set_rates(rates)?;
-        self.write_class(ICMP, Class { priority: Priority::Critical, limits: [None; 2], level: 0 })?;
+        self.set_leftover(None)?;
+        self.write_class(ICMP, Class { priority: Priority::Critical, limits: [None; 2], level: 0, yields: false })?;
         self.write_class(
             DEFAULT,
-            Class { priority: Priority::Normal, limits: [None; 2], level: Priority::Normal.level() },
+            Class { priority: Priority::Normal, limits: [None; 2], level: Priority::Normal.level(), yields: false },
         )?;
 
         self.kernel.attach(device)?;
@@ -240,9 +249,32 @@ impl Shaper {
         Ok(())
     }
 
+    pub fn set_leftover(&mut self, leftover: Option<[f64; 2]>) -> Result<()> {
+        let Some(device) = &self.device else { return Ok(()) };
+        let leftover = leftover.map_or([UNLIMITED; 2], |leftover| leftover.map(|rate| rate as u64));
+        let mut lines = String::new();
+        let mut fresh = self.leftover;
+        for (way, name) in [IFB, device].into_iter().enumerate() {
+            if leftover[way].abs_diff(self.leftover[way]) > self.leftover[way] / 50 {
+                fresh[way] = leftover[way];
+                let (rate, burst) = (leftover[way], burst(leftover[way]));
+                writeln!(
+                    lines,
+                    "class replace dev {name} parent {HANDLE:x}:1 classid {HANDLE:x}:{YIELDING:x} htb rate 48000 \
+                     ceil {rate} burst 16000 cburst {burst} quantum 6000"
+                )?;
+            }
+        }
+        if !lines.is_empty() {
+            execute("tc", "-batch -", Some(&lines))?;
+            self.leftover = fresh;
+        }
+        Ok(())
+    }
+
     /// limits: download and upload.
-    pub fn set_class(&mut self, slot: u32, priority: Priority, limits: [Option<u64>; 2]) -> Result<()> {
-        self.write_class(FIRST_APP + slot, Class { priority, limits, level: priority.level() })?;
+    pub fn set_class(&mut self, slot: u32, priority: Priority, limits: [Option<u64>; 2], yields: bool) -> Result<()> {
+        self.write_class(FIRST_APP + slot, Class { priority, limits, level: priority.level(), yields })?;
         self.kernel.set_class(slot, Some(HANDLE << 16 | (FIRST_APP + slot)))
     }
 
@@ -250,6 +282,13 @@ impl Shaper {
         let Some(device) = &self.device else { return Ok(()) };
         if self.applied.get(&minor) == Some(&class) {
             return Ok(());
+        }
+        // A class cannot move below another one.
+        if self.applied.get(&minor).is_some_and(|before| before.yields != class.yields) {
+            self.applied.remove(&minor);
+            for name in [IFB, device] {
+                let _ = run("tc", &format!("class del dev {name} classid {HANDLE:x}:{minor:x}"));
+            }
         }
         let mut lines = String::new();
         for (way, name) in [IFB, device].into_iter().enumerate() {
@@ -341,6 +380,12 @@ pub fn uplink() -> Option<String> {
     })
 }
 
+/// The router of the home network, also while a VPN is connected.
+pub fn gateway() -> Option<Ipv4Addr> {
+    let routes = query("ip", "-j -4 route show default");
+    routes.iter().find_map(|route| route["gateway"].as_str()?.parse().ok())
+}
+
 /// Everything as IPv6, the way the kernel part looks it up.
 fn parse_network(text: &str) -> Option<Network> {
     let (address, bits) = text.split_once('/').unwrap_or((text, ""));
@@ -373,6 +418,11 @@ pub fn local_networks(device: &str) -> HashSet<Network> {
         .collect()
 }
 
+pub fn is_tunnel(device: &str) -> bool {
+    const ETHERNET: &str = "1";
+    std::fs::read_to_string(format!("/sys/class/net/{device}/type")).is_ok_and(|kind| kind.trim() != ETHERNET)
+}
+
 pub fn link_speed(device: &str) -> f64 {
     let speed = std::fs::read_to_string(format!("/sys/class/net/{device}/speed")).unwrap_or_default();
     speed.trim().parse().ok().filter(|speed| *speed > 0.0).unwrap_or(1000.0) * 1e6
@@ -400,7 +450,7 @@ mod tests {
             assert!(shares.is_sorted(), "{line}: {shares:?}");
         }
         assert_eq!(Priority::Normal.guaranteed(100_000_000), 5_000_000);
-        let class = Class { priority: Priority::Normal, limits: [Some(1_000_000), None], level: 3 };
+        let class = Class { priority: Priority::Normal, limits: [Some(1_000_000), None], level: 3, yields: false };
         assert!(class.line("a", 0, 0x11, 100_000_000).contains("rate 1000000 ceil 1000000 "));
         assert!(class.line("a", 1, 0x11, 100_000_000).contains("rate 5000000 ceil 10000000000 "));
     }

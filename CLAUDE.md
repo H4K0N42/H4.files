@@ -220,7 +220,10 @@ repo is public: index, models, logs and thumbnails belong in `~/.local/share/dow
 program (`shaper.rs`), downloads through the virtual device `netprio0`. The service pings systemd's watchdog from its main loop, so nothing in
 there may block for longer than 10 seconds; when it hangs or crashes, systemd removes the traffic rules (`--cleanup`) and restarts it.
 Priorities only work while the PC itself is the bottleneck, so
-`autorate.rs` keeps the limit just below the line speed by watching pings under load. Traffic within the home network is
-neither limited nor counted. With a VPN the tunnel is shaped instead of `enp7s0`. Rules and usage are in
-`/var/lib/netprio`. `cargo test` covers the logic (needs `NETPRIO_BPF`, the compiled kernel part; the Nix build runs it too). `test.nix` tests all of it in VMs against a simulated slow line (command in its first line, about 10 minutes);
+`autorate.rs` keeps the limit just below the line speed by watching pings under load; the DSL speed from the FRITZ!Box is
+the start value and upper bound. Traffic within the home network is
+neither limited nor counted. Programs on Low also yield to other devices (`neighbours.rs`, switch in the limit popup): `router.rs` asks the
+FRITZ!Box for the traffic of the whole line (UPnP, no password, renewed every 3 seconds), and minus the PC's own that is what the others use.
+With a VPN the tunnel is shaped instead of `enp7s0`. Rules and usage are in
+`/var/lib/netprio`. `cargo test` covers the logic (needs `NETPRIO_BPF`, the compiled kernel part; the Nix build runs it too). `test.nix` tests all of it in VMs against a simulated slow line (command in its first line, about 5 minutes);
 never try changes to the service on the real network first. `theme.py` follows the dark theme of T3 Code.

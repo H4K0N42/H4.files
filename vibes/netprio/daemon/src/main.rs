@@ -10,9 +10,11 @@ mod clients;
 mod daemon;
 mod focus;
 mod kernel;
+mod neighbours;
 mod netlink;
 mod pinger;
 mod programs;
+mod router;
 mod shaper;
 mod store;
 
