@@ -128,11 +128,12 @@ let
 
   # KVM on Intel makes all graphics memory of a guest cached, while the host maps it uncached. Without
   # this option the picture is full of stale lines. It is off by default and libvirt cannot set it.
+  # Memory of the type memfd is not aligned for huge pages, shared memory of the type ram is.
   qemu = pkgs.writeShellScript "windows-vm-qemu" ''
     args=() previous=
     for arg; do
       if [ "$previous $arg" = "-accel kvm" ]; then arg+=,honor-guest-pat=on; fi
-      args+=("$arg")
+      args+=("''${arg/memory-backend-memfd/memory-backend-ram}")
       previous=$arg
     done
     exec /run/libvirt/nix-emulators/qemu-system-x86_64 "''${args[@]}"

@@ -22,7 +22,6 @@ $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
 New-Item $policy -Force | Out-Null
 Set-ItemProperty $policy fAllowUnlistedRemotePrograms 1 -Type DWord
 Set-ItemProperty $policy bEnumerateHWBeforeSW 1 -Type DWord
-Set-ItemProperty $policy AVC444ModePreferred 1 -Type DWord
 
 Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations' DWMFRAMEINTERVAL 15 -Type DWord
 

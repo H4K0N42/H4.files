@@ -238,15 +238,17 @@ which the GPU driver Yttrium needs, stays off outside of the VM. `vmx` is hidden
 (memory integrity) inside it, which makes everything slow. Single windows come from `sdl-freerdp`, whose support for them is still
 experimental; `freerdp-niri.patch` adapts it to niri and confirms the question whether another sign-in may be ended. Windows allows one connection at a time, so the desktop replaces the single windows. When it is closed in niri,
 `windows` connects again with `rundll32.exe`, which has no window of its own, and the single windows come back.
+While Windows starts, `windows` shows the screen of the VM with `virt-viewer` (closing it cancels), until the remote desktop is there.
+Windows signs in on that screen by itself; `boot.ps1` signs out again, since single windows would otherwise get a session of their own, separate from the desktop.
 `guest/` ends up on a CD in the VM; `setup.cmd` on it sets up Windows. Logons without a password only
 work in the VM; `boot.ps1` switches that at every start of Windows. It also copies itself and `idle.ps1` from the CD first, so changes to these two
-arrive with the next start. `idle.ps1` shuts the VM down after 15 minutes without a connection, an open window or a file open over the share.
+arrive with the next start. It also turns fast startup off every time, since Windows turns it back on. `idle.ps1` shuts the VM down after 15 minutes without a connection, an open window or a file open over the share.
 The SSD and the network card are virtio devices. Windows can only start from the SSD if `viostor` was installed before while a virtio disk was present, so
 a new Windows needs `bus='sata'` for the SSD and a small virtio disk next to it for the first start. `test.nix` tests the hook and the share in VMs
 (command in its first line, about a minute); run it after every change to them, since a mistake there can destroy the file system of the SSD.
 Windows draws its remote desktop on the GPU only with `yttrium-rdp.patch`: the released Yttrium driver rejects the shared images of RDP's virtual
 monitor, which makes `dwm.exe` crash. The patch also lets the stencil test pass without a stencil buffer, otherwise slides with 3D models stay black. Nix builds only that one DLL (`viogpu_d3d10`) itself; `catalog.py` then replaces its hash in the signed driver
 catalog, whose entries must stay sorted, and `DriverVer` must go up with every change, or Windows keeps the old driver. A new driver on the CD is not installed by itself.
-The picture is sent as H.264 (RemoteFX Progressive only reaches about 25 fps): FreeRDP offers it only if both `AVC420` and `AVC444` are in `/gfx:`, and decodes it on
-the GPU only with `/gdi:hw` and without OpenH264. Single windows only get the main monitor, since
+The picture is sent as RemoteFX Progressive, since Windows sends H.264 only with half the color resolution (even as AVC444, whatever the registry says), which blurs
+colored text. The price is about 23 instead of 95 fps when the whole screen moves. Single windows only get the main monitor, since
 FreeRDP does not show a full screen window (PowerPoint's slides) on a smaller second one. Encoding in Windows stays on the CPU, since Yttrium has no video encoder.

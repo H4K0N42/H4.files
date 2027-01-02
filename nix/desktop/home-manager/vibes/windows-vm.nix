@@ -22,6 +22,12 @@ let
     ];
   });
 
+  viewer = pkgs.virt-viewer.overrideAttrs (old: {
+    postPatch = (old.postPatch or "") + ''
+      sed -i '/<object class="GtkHeaderBar" id="header">/{n;s/True/False/}' src/resources/ui/virt-viewer.ui
+    '';
+  });
+
   windows = pkgs.writeShellApplication {
     name = "windows";
     runtimeInputs = [
@@ -32,7 +38,7 @@ let
       pkgs.libvirt
       pkgs.netcat
       pkgs.procps
-      pkgs.zenity
+      viewer
     ];
     text = ''
       export LIBVIRT_DEFAULT_URI=qemu:///system
@@ -58,29 +64,38 @@ let
         [ -n "$ip" ] && nc -z -w 1 "$ip" 3389
       }
 
-      # For single windows, $$ becomes sdl-freerdp at the end. A start takes about 36 seconds.
-      loading() {
-        SECONDS=0
-        while kill -0 $$ 2>/dev/null; do
-          if niri msg --json windows | jq -e "any(.[]; .pid == $$ or .app_id == \"Windows\")" >/dev/null; then break; fi
-          echo $((SECONDS < 36 ? SECONDS * 95 / 36 : 95))
+      # Shows the screen of the VM until the remote desktop is there. For single windows, $$ becomes
+      # sdl-freerdp at the end.
+      screen() {
+        virt-viewer --domain-name --name=WindowsBoot --auto-resize=never --spice-disable-audio --spice-disable-usbredir windows &
+        while kill -0 $$ 2>/dev/null && kill -0 $! 2>/dev/null; do
+          if niri msg --json windows | jq -e "any(.[]; .pid == $$ or .app_id == \"Windows\")" >/dev/null; then
+            kill $!
+            return
+          fi
           sleep 0.5
-        done | zenity --progress --auto-close --width=360 --title="$1" --text="Windows startet" || kill $$
+        done
+        if ! kill -0 $$ 2>/dev/null; then
+          kill $!
+        elif wait $!; then
+          kill $$
+        fi
       }
 
       if ! ready; then
-        loading "''${2:-Windows}" &
         if [ "$(virsh domstate windows)" != running ]; then
           error=$(virsh start windows 2>&1) || fail "$error"
         fi
-        for _ in {1..90}; do
+        screen &
+        # Windows sometimes repairs its file system or installs updates first.
+        for _ in {1..1800}; do
           if ready; then break; fi
           sleep 1
         done
         ready || fail "Remotedesktop antwortet nicht"
       fi
 
-      args=("/v:$ip" /u:Hagen /p: /sec:nla /cert:ignore /gdi:hw "/gfx:AVC420,AVC444,progressive,RFX" /sound +clipboard -grab-keyboard
+      args=("/v:$ip" /u:Hagen /p: /sec:nla /cert:ignore /gdi:hw /gfx:progressive /sound +clipboard -grab-keyboard
         "/kbd:layout:0x00000407,lang:0x0407,remap:0x15b=0x0,remap:0x15c=0x0")
       if [ $# -gt 0 ]; then
         # With two monitors PowerPoint shows slides on the second one, where FreeRDP does not display them.
@@ -133,6 +148,15 @@ let
 in
 {
   home.packages = [ windows ];
+
+  # The viewer replaces the link with a file of its own.
+  xdg.configFile."virt-viewer/settings" = {
+    force = true;
+    text = ''
+      [virt-viewer]
+      ask-quit=false
+    '';
+  };
 
   xdg.desktopEntries = {
     windows-word = office "Word" "WINWORD.EXE";

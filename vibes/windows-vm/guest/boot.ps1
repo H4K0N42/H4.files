@@ -23,6 +23,18 @@ if ($vm) {
     }
 }
 
+# After a shutdown with fast startup the file system is not closed, and neither Linux nor the VM may touch it.
+# Windows turns this back on by itself from time to time.
+$policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\System'
+if (-not (Test-Path $policy)) { New-Item $policy | Out-Null }
+foreach ($key in $policy, "$control\Session Manager\Power") {
+    Set-ItemProperty $key HiberbootEnabled 0 -Type DWord
+}
+foreach ($name in 'HibernateEnabled', 'HibernateEnabledDefault') {
+    Set-ItemProperty "$control\Power" $name 0 -Type DWord
+}
+powercfg /hibernate off
+
 # Without this, every program opened as a single window brings Steam, Discord and the like along.
 foreach ($name in 'DisableLocalMachineRun', 'DisableCurrentUserRun') {
     Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' $name ([int]$vm) -Type DWord
@@ -39,9 +51,9 @@ if ($vm) {
     # Windows signs in on its own screen at startup, and a program opened as a single window would then
     # ask whether to end that. So this happens before connections are allowed.
     if (((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalMinutes -lt 5) {
-        for ($i = 0; $i -lt 30 -and -not ($desktop = Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+        for ($i = 0; $i -lt 150 -and -not ($desktop = Get-Process userinit, explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }
         $desktop.SessionId | Select-Object -Unique | ForEach-Object { logoff $_ }
-        for ($i = 0; $i -lt 15 -and (Get-Process explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep 1 }
+        for ($i = 0; $i -lt 75 -and (Get-Process userinit, explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }
     }
     New-NetFirewallRule -PolicyStore ActiveStore -Name windows-vm-allow -DisplayName 'windows-vm allow' -Direction Inbound `
         -Protocol TCP -LocalPort 445, 3389 -RemoteAddress 192.168.122.1 -Profile Any -Action Allow | Out-Null
