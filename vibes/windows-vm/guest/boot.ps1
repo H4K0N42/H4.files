@@ -8,7 +8,7 @@ $control = 'HKLM:\SYSTEM\CurrentControlSet\Control'
 if ($vm) {
     try {
         $cd = [IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.VolumeLabel -eq 'WINDOWS-VM' } | Select-Object -First 1
-        $changed = foreach ($name in 'idle.ps1', 'boot.ps1') {
+        $changed = foreach ($name in 'idle.ps1', 'return.ps1', 'boot.ps1') {
             $new = "$($cd.RootDirectory)$name"
             $old = "$PSScriptRoot\$name"
             if ($cd -and (-not (Test-Path $old) -or (Get-FileHash $new).Hash -ne (Get-FileHash $old).Hash)) {
@@ -48,13 +48,6 @@ Set-ItemProperty "$control\Terminal Server" fDenyTSConnections ([int](-not $vm))
 Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' LocalAccountTokenFilterPolicy ([int]$vm) -Type DWord
 
 if ($vm) {
-    # Windows signs in on its own screen at startup, and a program opened as a single window would then
-    # ask whether to end that. So this happens before connections are allowed.
-    if (((Get-Date) - (Get-CimInstance Win32_OperatingSystem).LastBootUpTime).TotalMinutes -lt 5) {
-        for ($i = 0; $i -lt 150 -and -not ($desktop = Get-Process userinit, explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }
-        $desktop.SessionId | Select-Object -Unique | ForEach-Object { logoff $_ }
-        for ($i = 0; $i -lt 75 -and (Get-Process userinit, explorer -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 200 }
-    }
     New-NetFirewallRule -PolicyStore ActiveStore -Name windows-vm-allow -DisplayName 'windows-vm allow' -Direction Inbound `
         -Protocol TCP -LocalPort 445, 3389 -RemoteAddress 192.168.122.1 -Profile Any -Action Allow | Out-Null
     if (-not (Get-SmbShare ssd -ErrorAction SilentlyContinue)) {
@@ -62,11 +55,33 @@ if ($vm) {
     }
     # conhost keeps the console window from flashing up.
     $action = New-ScheduledTaskAction -Execute conhost.exe -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\idle.ps1`""
-    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0 -MultipleInstances Parallel
     Register-ScheduledTask windows-vm-idle -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn -User "$env:COMPUTERNAME\Hagen") `
         -Settings $settings -Force -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\Hagen" -LogonType Interactive -RunLevel Highest) | Out-Null
     Register-ScheduledTask windows-vm-idle-system -Action $action -Settings $settings -User SYSTEM -RunLevel Highest -Force | Out-Null
     Start-ScheduledTask windows-vm-idle-system
+
+    # The desktop is shown on the screen of the VM, single windows come over the remote desktop, and Windows
+    # only allows one of them at a time. A connection would first ask the desktop for permission.
+    $events = Get-CimClass -Namespace Root/Microsoft/Windows/TaskScheduler -ClassName MSFT_TaskEventTrigger
+    function Register-Switch($Name, $Log, $Filter, $Action) {
+        $trigger = New-CimInstance -CimClass $events -ClientOnly -Property @{
+            Enabled      = $true
+            Subscription = "<QueryList><Query><Select Path='Microsoft-Windows-TerminalServices-$Log/Operational'>$Filter</Select></Query></QueryList>"
+        }
+        Register-ScheduledTask $Name -Trigger $trigger -Action $Action -Settings $settings -User SYSTEM -RunLevel Highest -Force | Out-Null
+    }
+    Register-Switch windows-vm-leave RemoteConnectionManager '*[System[EventID=261]]' (New-ScheduledTaskAction -Execute tsdiscon.exe -Argument console)
+    Register-Switch windows-vm-return LocalSessionManager "*[System[EventID=23]] or (*[System[EventID=24]] and *[UserData[EventXML[Address!='LOCAL']]])" `
+        (New-ScheduledTaskAction -Execute conhost.exe -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\return.ps1`"")
+
+    if ($cd -and -not (Get-Service vdservice, spice-agent -ErrorAction SilentlyContinue)) {
+        pnputil /add-driver "$($cd.RootDirectory)vioserial\vioser.inf" /install
+        Copy-Item "$($cd.RootDirectory)vdagent" $PSScriptRoot -Recurse -Force
+        & "$PSScriptRoot\vdagent\vdservice.exe" install
+        Get-Service vdservice, spice-agent -ErrorAction SilentlyContinue | Start-Service
+    }
 } else {
     Disable-NetFirewallRule -Name windows-vm-block
+    Unregister-ScheduledTask windows-vm-leave, windows-vm-return -Confirm:$false -ErrorAction SilentlyContinue
 }

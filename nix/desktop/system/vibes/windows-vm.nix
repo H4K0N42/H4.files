@@ -98,7 +98,7 @@ let
         mkdir iso
         mv Install_Debug/Win11/amd64 iso/driver
         # Windows only replaces an installed driver with a newer one.
-        sed 's/^\(DriverVer.*\)\.1\r$/\1.3\r/' iso/driver/viogpu3d.inf > viogpu3d.inf
+        sed 's/^\(DriverVer.*\)\.1\r$/\1.4\r/' iso/driver/viogpu3d.inf > viogpu3d.inf
         ! cmp -s viogpu3d.inf iso/driver/viogpu3d.inf
         replace() {
           python3 ${../../../../vibes/windows-vm/catalog.py} iso/driver/viogpu3d.cat "iso/driver/$2" "$1"
@@ -106,11 +106,12 @@ let
         }
         replace viogpu3d.inf viogpu3d.inf
         replace ${yttriumD3d}/viogpu_d3d10.dll x64/viogpu_d3d10_x64.dll
-        for driver in NetKVM viostor; do
+        for driver in NetKVM viostor vioserial; do
           mkdir iso/''${driver,,}
           cp ${pkgs.virtio-win}/$driver/w11/amd64/* iso/''${driver,,}/
         done
         rm iso/*/*.pdb
+        cp -r ${pkgs.win-spice}/amd64/vdagent iso/vdagent
         cp ${../../../../vibes/windows-vm/guest}/* iso/
         chmod -R u+w iso
         unix2dos -q iso/*.cmd iso/*.ps1
@@ -227,10 +228,13 @@ let
         <tpm model='tpm-crb'>
           <backend type='emulator' version='2.0'/>
         </tpm>
-        <graphics type='spice' autoport='yes' listen='127.0.0.1'/>
-        <graphics type='egl-headless'>
-          <gl rendernode='/dev/dri/renderD128'/>
+        <graphics type='spice'>
+          <listen type='none'/>
+          <gl enable='yes' rendernode='/dev/dri/renderD128'/>
         </graphics>
+        <channel type='spicevmc'>
+          <target type='virtio' name='com.redhat.spice.0'/>
+        </channel>
         <sound model='ich9'/>
         <audio id='1' type='spice'/>
         <video>

@@ -65,3 +65,79 @@ index c3cb348..9cf6d77 100644
     if (!depth_enabled && !stencil_enabled)
        zs = NULL;
     if (zs &&
+--- a/src/gallium/frontends/d3d10umd/ShaderTGSI.c
++++ b/src/gallium/frontends/d3d10umd/ShaderTGSI.c
+@@ -700,36 +700,8 @@
+    }
+ }
+ 
+-struct swizzle_mapping {
+-   unsigned x;
+-   unsigned y;
+-   unsigned z;
+-   unsigned w;
+-};
+-
+-/* mapping of writmask to swizzles */
+-static const struct swizzle_mapping writemask_to_swizzle[] = {
+-   { TGSI_SWIZZLE_X, TGSI_SWIZZLE_X, TGSI_SWIZZLE_X, TGSI_SWIZZLE_X }, //TGSI_WRITEMASK_NONE
+-   { TGSI_SWIZZLE_X, TGSI_SWIZZLE_X, TGSI_SWIZZLE_X, TGSI_SWIZZLE_X }, //TGSI_WRITEMASK_X
+-   { TGSI_SWIZZLE_Y, TGSI_SWIZZLE_Y, TGSI_SWIZZLE_Y, TGSI_SWIZZLE_Y }, //TGSI_WRITEMASK_Y
+-   { TGSI_SWIZZLE_X, TGSI_SWIZZLE_Y, TGSI_SWIZZLE_X, TGSI_SWIZZLE_Y }, //TGSI_WRITEMASK_XY
+-   { TGSI_SWIZZLE_Z, TGSI_SWIZZLE_Z, TGSI_SWIZZLE_Z, TGSI_SWIZZLE_Z }, //TGSI_WRITEMASK_Z
+-   { TGSI_SWIZZLE_X, TGSI_SWIZZLE_Z, TGSI_SWIZZLE_X, TGSI_SWIZZLE_Z }, //TGSI_WRITEMASK_XZ
+-   { TGSI_SWIZZLE_Y, TGSI_SWIZZLE_Z, TGSI_SWIZZLE_Y, TGSI_SWIZZLE_Z }, //TGSI_WRITEMASK_YZ
+-   { TGSI_SWIZZLE_X, TGSI_SWIZZLE_Y, TGSI_SWIZZLE_Z, TGSI_SWIZZLE_X }, //TGSI_WRITEMASK_XYZ
+-   { TGSI_SWIZZLE_W, TGSI_SWIZZLE_W, TGSI_SWIZZLE_W, TGSI_SWIZZLE_W }, //TGSI_WRITEMASK_W
+-   { TGSI_SWIZZLE_X, TGSI_SWIZZLE_W, TGSI_SWIZZLE_X, TGSI_SWIZZLE_W }, //TGSI_WRITEMASK_XW
+-   { TGSI_SWIZZLE_Y, TGSI_SWIZZLE_W, TGSI_SWIZZLE_Y, TGSI_SWIZZLE_W }, //TGSI_WRITEMASK_YW
+-   { TGSI_SWIZZLE_X, TGSI_SWIZZLE_Y, TGSI_SWIZZLE_W, TGSI_SWIZZLE_W }, //TGSI_WRITEMASK_XYW
+-   { TGSI_SWIZZLE_Z, TGSI_SWIZZLE_W, TGSI_SWIZZLE_Z, TGSI_SWIZZLE_W }, //TGSI_WRITEMASK_ZW
+-   { TGSI_SWIZZLE_X, TGSI_SWIZZLE_Y, TGSI_SWIZZLE_Z, TGSI_SWIZZLE_W }, //TGSI_WRITEMASK_XZW
+-   { TGSI_SWIZZLE_X, TGSI_SWIZZLE_Y, TGSI_SWIZZLE_Z, TGSI_SWIZZLE_W }, //TGSI_WRITEMASK_YZW
+-   { TGSI_SWIZZLE_X, TGSI_SWIZZLE_Y, TGSI_SWIZZLE_Z, TGSI_SWIZZLE_W }, //TGSI_WRITEMASK_XYZW
+-};
+-
+ static struct ureg_src
+-swizzle_reg(struct ureg_src src, uint writemask,
+-            unsigned siv_name)
++swizzle_reg(struct ureg_src src, unsigned siv_name)
+ {
+    switch (siv_name) {
+    case D3D10_SB_NAME_PRIMITIVE_ID:
+@@ -739,12 +711,8 @@
+    case D3D10_SB_NAME_RENDER_TARGET_ARRAY_INDEX:
+    case D3D10_SB_NAME_IS_FRONT_FACE:
+       return ureg_scalar(src, TGSI_SWIZZLE_X);
+-   default: {
+-      const struct swizzle_mapping *swizzle =
+-         &writemask_to_swizzle[writemask];
+-      return ureg_swizzle(src, swizzle->x, swizzle->y,
+-                          swizzle->z, swizzle->w);
+-   }
++   default:
++      return src;
+    }
+ }
+ 
+@@ -885,17 +853,16 @@
+ 
+       ureg_MOV(ureg,
+                ureg_writemask(temp, sx->inputs[index].writemask),
+-               swizzle_reg(sx->inputs[index].reg, sx->inputs[index].writemask,
+-                           sx->inputs[index].siv_name));
++               swizzle_reg(sx->inputs[index].reg, sx->inputs[index].siv_name));
+       ureg_MOV(ureg, ureg_writemask(temp, writemask),
+-               swizzle_reg(dcl_reg, writemask, siv_name));
++               swizzle_reg(dcl_reg, siv_name));
+       sx->inputs[index].reg = ureg_src(temp);
+       sx->inputs[index].overloaded = true;
+       sx->inputs[index].writemask |= writemask;
+    } else if (sx->inputs[index].overloaded) {
+       struct ureg_dst temp = ureg_dst(sx->inputs[index].reg);
+       ureg_MOV(ureg, ureg_writemask(temp, writemask),
+-               swizzle_reg(dcl_reg, writemask, siv_name));
++               swizzle_reg(dcl_reg, siv_name));
+       sx->inputs[index].writemask |= writemask;
+    } else {
+       assert(!sx->inputs[index].declared);
