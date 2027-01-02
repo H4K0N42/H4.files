@@ -56,6 +56,7 @@
           ./vibes/clipper.nix
           ./vibes/gxscc.nix
           ./vibes/netprio.nix
+          ./vibes/windows-vm.nix
           ./script-envs.nix
         ];
         extraSpecialArgs = {

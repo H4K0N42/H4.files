@@ -156,3 +156,7 @@ window-rule {
     match app-id="^clipper$"
     open-on-output "DP-2"
 }
+window-rule {
+    match app-id="^Windows$"
+    open-floating false
+}

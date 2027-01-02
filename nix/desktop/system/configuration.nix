@@ -15,6 +15,7 @@
     ./7-packages.nix
     ./8-ai.nix
     ./vibes/netprio.nix
+    ./vibes/windows-vm.nix
     inputs.maccel.nixosModules.default
   ];
 

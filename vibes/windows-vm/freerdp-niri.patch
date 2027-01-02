@@ -1,0 +1,110 @@
+--- a/client/SDL/SDL3/dialogs/sdl_dialogs.cpp
++++ b/client/SDL/SDL3/dialogs/sdl_dialogs.cpp
+@@ -22,6 +22,9 @@
+ #include <cassert>
+ 
+ #include <freerdp/log.h>
++#include <freerdp/input.h>
++#include <freerdp/scancode.h>
++#include <freerdp/timer.h>
+ #include <freerdp/utils/passphrase.h>
+ #include <freerdp/utils/smartcardlogon.h>
+ 
+@@ -301,6 +304,18 @@
+ 	return rc > 0;
+ }
+ 
++/* "Another user is signed in. Do you want to sign in anyway?": "No" is selected, Tab goes to "Yes". */
++static uint64_t confirmLogon(rdpContext* context, [[maybe_unused]] void* userdata,
++                             [[maybe_unused]] FreeRDP_TimerID timerID,
++                             [[maybe_unused]] uint64_t timestamp, [[maybe_unused]] uint64_t interval)
++{
++	static size_t step = 0;
++	constexpr UINT32 keys[] = { RDP_SCANCODE_TAB, RDP_SCANCODE_RETURN };
++	(void)freerdp_input_send_keyboard_event_ex(context->input, (step % 2) == 0, FALSE,
++	                                           keys[step / 2]);
++	return (++step < 4) ? 150000000ull : 0;
++}
++
+ int sdl_logon_error_info(freerdp* instance, UINT32 data, UINT32 type)
+ {
+ 	if (!instance || !instance->context)
+@@ -319,7 +334,15 @@
+ 	const char* str_type = freerdp_get_logon_error_info_type(type);
+ 	/* The server shows its own logon UI: show the desktop, a local dialog would block it. */
+ 	auto sdl = get_context(instance);
+-	sdl->getRailChannelContext().noteLogonPrompt();
++	static uint64_t confirmed = 0;
++	const uint64_t now = SDL_GetTicks();
++	if (confirmed == 0)
++	{
++		confirmed = now;
++		(void)freerdp_timer_add(instance->context, 1500000000ull, confirmLogon, nullptr, true);
++	}
++	else if (now > confirmed + 5000)
++		sdl->getRailChannelContext().noteLogonPrompt();
+ 	WLog_Print(sdl->getWLog(), WLOG_INFO, "Logon Error Info %s [%s]", str_data, str_type);
+ 	return 1;
+ }
+--- a/client/SDL/SDL3/sdl_rail.cpp
++++ b/client/SDL/SDL3/sdl_rail.cpp
+@@ -631,7 +631,7 @@
+ }
+ 
+ /* Show the desktop anyway after this: not every logon prompt is announced. */
+-static constexpr Uint32 kDesktopHoldMs = 10000;
++static constexpr Uint32 kDesktopHoldMs = 20000;
+ 
+ bool SdlRail::desktopMayShow()
+ {
+--- a/client/SDL/SDL3/sdl_rail_window.cpp
++++ b/client/SDL/SDL3/sdl_rail_window.cpp
+@@ -1775,6 +1775,21 @@
+ 		/* Invalidate surface origin until visibility rect matching new dimensions arrives. */
+ 		_gfxVisOrigin = { 0, 0 };
+ 	}
++	/* Dialogs draw a grey line around themselves, right next to the border of the compositor. */
++	if ((_ownerId != 0) && !classifySdlRailWindowStyle(_style, _exStyle, true).popup &&
++	    (width > 2) && (height > 2))
++	{
++		for (size_t y = 0; y < height; y++)
++		{
++			auto* row = &_gfxBuffer[y * stride];
++			memcpy(row, row + 4, 4);
++			memcpy(row + (width - 1) * 4ull, row + (width - 2) * 4ull, 4);
++		}
++		memcpy(_gfxBuffer.data(), &_gfxBuffer[stride], width * 4ull);
++		memcpy(&_gfxBuffer[(height - 1) * 1ull * stride], &_gfxBuffer[(height - 2) * 1ull * stride],
++		       width * 4ull);
++		_gfxDamage.assign(1, SDL_Rect{ 0, 0, static_cast<int>(width), static_cast<int>(height) });
++	}
+ 	_hasGfx = true;
+ 	_gfxStride = stride;
+ 	_gfxW = width;
+--- a/client/SDL/SDL3/sdl_utils.cpp
++++ b/client/SDL/SDL3/sdl_utils.cpp
+@@ -513,7 +513,7 @@
+ 			if (!value)
+ 				continue;
+ 			for (const char* desktop :
+-			     { "sway", "Sway", "Hyprland", "hyprland", "river", "wlroots" })
++			     { "sway", "Sway", "Hyprland", "hyprland", "river", "wlroots", "niri" })
+ 			{
+ 				if (strstr(value, desktop))
+ 					return true;
+--- a/client/SDL/SDL3/sdl_wayland.cpp
++++ b/client/SDL/SDL3/sdl_wayland.cpp
+@@ -255,11 +255,8 @@
+ 
+ 	auto toplevel = static_cast<xdg_toplevel*>(SDL_GetPointerProperty(
+ 	    SDL_GetWindowProperties(window), SDL_PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_POINTER, nullptr));
+-	if (!toplevel)
+-		return false;
+-
+-	xdg_toplevel_set_maximized(toplevel);
+-	return true;
++	/* The window keeps its tile, the server maximizes into that. */
++	return toplevel != nullptr;
+ }
+ 
+ bool sdl_wayland_has_border_insets()

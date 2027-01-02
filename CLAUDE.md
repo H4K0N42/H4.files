@@ -135,7 +135,7 @@ OpenRGB loads at boot, so the lights are not black until Artemis takes over.
 ### Where vibe-coded programs go
 
 - Programs written by Claude get a folder of their own in `vibes/<name>/`, next to `scripts/`: `autoclip`, `clipper`,
-  `downloads`, `netprio`.
+  `downloads`, `netprio`, `windows-vm`.
 - Their Nix files go into `nix/desktop/home-manager/vibes/<name>.nix` or `nix/desktop/system/vibes/<name>.nix`
   (`gxscc` only has a Nix file). Don't add them to `home.nix` or the numbered modules, and don't give them a number.
 - New programs are written in Rust. The existing Python ones stay as they are.
@@ -227,3 +227,20 @@ FRITZ!Box for the traffic of the whole line (UPnP, no password, renewed every 3 
 With a VPN the tunnel is shaped instead of `enp7s0`. Rules and usage are in
 `/var/lib/netprio`. `cargo test` covers the logic (needs `NETPRIO_BPF`, the compiled kernel part; the Nix build runs it too). `test.nix` tests all of it in VMs against a simulated slow line (command in its first line, about 5 minutes);
 never try changes to the service on the real network first. `theme.py` follows the dark theme of T3 Code.
+
+`windows-vm` boots the Windows on the second SSD (`/mnt/ssd`) in libvirt, the same installation that also boots directly on the PC.
+Linux and the VM must never use the SSD at the same time: the libvirt hook in `nix/desktop/system/vibes/windows-vm.nix` unmounts and masks
+`/mnt/ssd` and refuses to start the VM while anything still uses the disk. While the VM runs, `windows-vm-share` mounts the drive at the same path as a
+network share of Windows (read-only with `discardWrites`). While `discardWrites` is true, Windows only reads the SSD and all changes go to
+a file (at most 15 GiB) in `/var/lib/windows-vm`, which is thrown away as soon as Linux has mounted the SSD again. In that mode `/mnt/ssd` stays
+unmounted after the VM stops, until `systemctl start mnt-ssd.automount`. The VM boots from its own copy of the Windows bootloader (`esp.img`), so test signing,
+which the GPU driver Yttrium needs, stays off outside of the VM. `vmx` is hidden from the VM, since Windows otherwise runs its own hypervisor
+(memory integrity) inside it, which makes everything slow. Single windows come from `sdl-freerdp`, whose support for them is still
+experimental; `freerdp-niri.patch` adapts it to niri and confirms the question whether another sign-in may be ended. `guest/` ends up on a CD in the VM; `setup.cmd` on it sets up Windows. Logons without a password only
+work in the VM; `boot.ps1` switches that at every start of Windows.
+Windows draws its remote desktop on the GPU only with `yttrium-rdp.patch`: the released Yttrium driver rejects the shared images of RDP's virtual
+monitor, which makes `dwm.exe` crash. The patch also lets the stencil test pass without a stencil buffer, otherwise slides with 3D models stay black. Nix builds only that one DLL (`viogpu_d3d10`) itself; `catalog.py` then replaces its hash in the signed driver
+catalog, whose entries must stay sorted, and `DriverVer` must go up with every change, or Windows keeps the old driver. A new driver on the CD is not installed by itself.
+The picture is sent as H.264 (RemoteFX Progressive only reaches about 25 fps): FreeRDP offers it only if both `AVC420` and `AVC444` are in `/gfx:`, and decodes it on
+the GPU only with `/gdi:hw` and without OpenH264. Single windows only get the main monitor, since
+FreeRDP does not show a full screen window (PowerPoint's slides) on a smaller second one. Encoding in Windows stays on the CPU, since Yttrium has no video encoder.

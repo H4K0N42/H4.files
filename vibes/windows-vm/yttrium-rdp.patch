@@ -1,0 +1,67 @@
+diff --git a/src/gallium/frontends/d3d10umd/Resource.cpp b/src/gallium/frontends/d3d10umd/Resource.cpp
+index 7b06c02..13bcfe4 100644
+--- a/src/gallium/frontends/d3d10umd/Resource.cpp
++++ b/src/gallium/frontends/d3d10umd/Resource.cpp
+@@ -851,9 +851,10 @@ CreateResource(D3D10DDI_HDEVICE hDevice,                                // IN
+    struct pipe_screen *screen = pipe->screen;
+    const bool yttrium = is_yttrium_screen(screen);
+    const bool has_primary_desc = pCreateResource->pPrimaryDesc != NULL;
++   /* The virtual monitor of a remote session belongs to another adapter and
++    * gets its picture through shared primaries that are not optional. */
+    const bool optional_shared_primary = yttrium && has_primary_desc &&
+-      (pCreateResource->MiscFlags & D3D10_DDI_RESOURCE_MISC_SHARED) &&
+-      (pCreateResource->pPrimaryDesc->Flags & DXGI_DDI_PRIMARY_OPTIONAL);
++      (pCreateResource->MiscFlags & D3D10_DDI_RESOURCE_MISC_SHARED);
+    const bool scanout_primary = has_primary_desc && !optional_shared_primary;
+ 
+    if (!validate_resource_dimension(pCreateResource)) {
+diff --git a/src/gallium/winsys/yttrium/gdi/yttrium_present.c b/src/gallium/winsys/yttrium/gdi/yttrium_present.c
+index c3cb348..9cf6d77 100644
+--- a/src/gallium/winsys/yttrium/gdi/yttrium_present.c
++++ b/src/gallium/winsys/yttrium/gdi/yttrium_present.c
+@@ -89,7 +89,7 @@ yttrium_flush_frontbuffer(struct pipe_screen *pscreen,
+     * reinterpret their opaque layout as linear pixels. */
+    if (res->optimal_shared_image && res->display_target &&
+        (!present_info || !present || level || layer ||
+-        !present->Flags.RedirectedFlip || present->Flags.Flip ||
++        !(present->Flags.RedirectedFlip || present->Flags.Flip) ||
+         present->Flags.Blt || present->Flags.RedirectedBlt ||
+         present_info->application_scanout || present_info->hDstAllocation)) {
+       YTTRIUM_WARN("yttrium: ERROR optimal composition Present rejected owner=yttrium-present component=optimal-shared reason=only-redirected-flip-qualified flags=0x%x allocation=0x%lx action=fail-present\n",
+--- a/src/gallium/winsys/yttrium/gdi/yttrium_pipeline.c
++++ b/src/gallium/winsys/yttrium/gdi/yttrium_pipeline.c
+@@ -6084,28 +6084,21 @@
+       yctx->dsa && yctx->dsa->state.depth_enabled;
+    const bool depth_bounds_enabled =
+       yctx->dsa && yctx->dsa->state.depth_bounds_test;
+-   const bool stencil_enabled =
+-      yctx->dsa &&
+-      (yctx->dsa->state.stencil[0].enabled ||
+-       yctx->dsa->state.stencil[1].enabled);
+    struct yttrium_resource *zs =
+       yctx->fb.zsbuf.texture ? yttrium_resource(yctx->fb.zsbuf.texture) :
+       NULL;
++   /* Like in D3D, the stencil test always passes without a stencil buffer. */
++   const bool stencil_enabled =
++      yctx->dsa &&
++      (yctx->dsa->state.stencil[0].enabled ||
++       yctx->dsa->state.stencil[1].enabled) &&
++      !(zs && !yttrium_pipeline_format_has_stencil(zs->venus.vk_format));
+ 
+    if (depth_bounds_enabled && zs) {
+       YTTRIUM_WARN("yttrium: shader_draw_probe try_draw skipped depth bounds unsupported zsbuf=%p\n",
+                    yctx->fb.zsbuf.texture);
+       return false;
+    }
+-   if (stencil_enabled && zs &&
+-       !yttrium_pipeline_format_has_stencil(zs->venus.vk_format)) {
+-      YTTRIUM_WARN("yttrium: shader_draw_probe try_draw skipped stencil attachment format unsupported stencil0=%u stencil1=%u zsbuf=%p format=%u\n",
+-                   yctx->dsa ? yctx->dsa->state.stencil[0].enabled : 0,
+-                   yctx->dsa ? yctx->dsa->state.stencil[1].enabled : 0,
+-                   yctx->fb.zsbuf.texture,
+-                   zs->venus.vk_format);
+-      return false;
+-   }
+    if (!depth_enabled && !stencil_enabled)
+       zs = NULL;
+    if (zs &&
