@@ -58,12 +58,11 @@ let
         [ -n "$ip" ] && nc -z -w 1 "$ip" 3389
       }
 
-      # $$ becomes sdl-freerdp at the end, so its first window is the one being waited for. A start takes
-      # about 36 seconds.
+      # For single windows, $$ becomes sdl-freerdp at the end. A start takes about 36 seconds.
       loading() {
         SECONDS=0
         while kill -0 $$ 2>/dev/null; do
-          if niri msg --json windows | jq -e "any(.[]; .pid == $$)" >/dev/null; then break; fi
+          if niri msg --json windows | jq -e "any(.[]; .pid == $$ or .app_id == \"Windows\")" >/dev/null; then break; fi
           echo $((SECONDS < 36 ? SECONDS * 95 / 36 : 95))
           sleep 0.5
         done | zenity --progress --auto-close --width=360 --title="$1" --text="Windows startet" || kill $$
@@ -92,12 +91,33 @@ let
       else
         args+=(/dynamic-resolution /wm-class:Windows)
       fi
+
+      # Single windows that were open before the desktop come back when it is closed.
+      state=$XDG_RUNTIME_DIR/windows-rdp
+      connection='^[^ ]*sdl-freerdp /v:'
+      restore=0
+      if [ $# -gt 0 ]; then
+        restore=1
+      elif pgrep -f "$connection" >/dev/null && [ -e "$state" ]; then
+        read -r _ restore < "$state"
+      fi
+      echo "$$ $restore" > "$state"
+
       # Windows allows one connection at a time, and while the old one is open it asks there for permission.
       # Programs keep running in between.
-      pkill -f '^[^ ]*sdl-freerdp /v:' && sleep 0.5
+      pkill -f "$connection" && sleep 0.5
       # Under X11 only the part of a window above the height of the main monitor is drawn when another
       # monitor sits above it.
-      SDL_VIDEODRIVER=wayland exec sdl-freerdp "''${args[@]}"
+      export SDL_VIDEODRIVER=wayland
+      if [ $# -gt 0 ]; then exec sdl-freerdp "''${args[@]}"; fi
+
+      code=0
+      sdl-freerdp "''${args[@]}" || code=$?
+      # 145 means that the window was closed here, not that Windows ended the connection. Connecting for a
+      # program without a window is enough to get all the others back.
+      if [ "$code" = 145 ] && [ "$(cat "$state")" = "$$ 1" ] && ready; then
+        exec "$0" 'C:\Windows\System32\rundll32.exe' Windows
+      fi
     '';
   };
 

@@ -236,7 +236,9 @@ a file (at most 15 GiB) in `/var/lib/windows-vm`, which is thrown away as soon a
 unmounted after the VM stops, until `systemctl start mnt-ssd.automount`. The VM boots from its own copy of the Windows bootloader (`esp.img`), so test signing,
 which the GPU driver Yttrium needs, stays off outside of the VM. `vmx` is hidden from the VM, since Windows otherwise runs its own hypervisor
 (memory integrity) inside it, which makes everything slow. Single windows come from `sdl-freerdp`, whose support for them is still
-experimental; `freerdp-niri.patch` adapts it to niri and confirms the question whether another sign-in may be ended. `guest/` ends up on a CD in the VM; `setup.cmd` on it sets up Windows. Logons without a password only
+experimental; `freerdp-niri.patch` adapts it to niri and confirms the question whether another sign-in may be ended. Windows allows one connection at a time, so the desktop replaces the single windows. When it is closed in niri,
+`windows` connects again with `rundll32.exe`, which has no window of its own, and the single windows come back.
+`guest/` ends up on a CD in the VM; `setup.cmd` on it sets up Windows. Logons without a password only
 work in the VM; `boot.ps1` switches that at every start of Windows. It also copies itself and `idle.ps1` from the CD first, so changes to these two
 arrive with the next start. `idle.ps1` shuts the VM down after 15 minutes without a connection, an open window or a file open over the share.
 The SSD and the network card are virtio devices. Windows can only start from the SSD if `viostor` was installed before while a virtio disk was present, so
