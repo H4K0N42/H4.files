@@ -39,6 +39,7 @@ END_SILENCE = int(0.6 * RATE)
 MAX_WINDOW = 5 * RATE
 STALL_SECONDS = 0.7
 COOLDOWN_SECONDS = 1.5
+REPEAT_COOLDOWN_SECONDS = 10
 LOG_DIR = Path(os.environ.get("XDG_STATE_HOME") or HOME / ".local/state") / "autoclip"
 LOG_EVERY = 4 * RATE
 ANY_WORD = "*"
@@ -185,14 +186,23 @@ class Player:
     def __init__(self):
         self.playing = False
         self.muted_until = 0.0
+        self.blocked_until = {}
 
     @property
     def muted(self):
         return self.playing or time.monotonic() < self.muted_until
 
+    def cooling_down(self, clip):
+        return time.monotonic() < self.blocked_until.get(clip.path, 0.0)
+
+    def _finish(self, clip):
+        now = time.monotonic()
+        self.blocked_until[clip.path] = now + REPEAT_COOLDOWN_SECONDS
+        self.muted_until = now + COOLDOWN_SECONDS
+
     def play(self, clip):
         if DRY_RUN:
-            self.muted_until = time.monotonic() + COOLDOWN_SECONDS
+            self._finish(clip)
             return
         self.playing = True
         threading.Thread(target=self._run, args=(clip,), daemon=True).start()
@@ -204,7 +214,7 @@ class Player:
         except OSError as error:
             log(f"⚠ Abspielen fehlgeschlagen: {error}")
         finally:
-            self.muted_until = time.monotonic() + COOLDOWN_SECONDS
+            self._finish(clip)
             self.playing = False
 
 
@@ -330,6 +340,10 @@ class Listener:
             settled = final or after < len(spoken) or clip.phrase in self.previous
             if not settled or self.player.muted:
                 continue
+            # Skips the words too, or a repeated "nicht witzig" would fall through to "witzig".
+            if self.player.cooling_down(clip):
+                self.ignore_before = self.end
+                break
             said = " ".join(words[first:after])
             log(f'[{self.label}] ▶ "{clip.phrase}" (gehört: "{said}", {score:.0%}) → {clip.path}')
             self.fired.append({"phrase": clip.phrase, "heard": said, "score": round(score, 2)})

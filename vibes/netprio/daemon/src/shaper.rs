@@ -12,6 +12,7 @@ use serde_json::Value;
 
 use crate::Result;
 use crate::kernel::Kernel;
+use crate::netlink;
 
 pub const UNLIMITED: u64 = 10_000_000_000;
 /// The slots count from 1.
@@ -310,6 +311,16 @@ impl Shaper {
             execute("tc", "-batch -", Some(&lines.concat()))?;
         }
         Ok(())
+    }
+
+    /// The slots whose packets have to wait at the moment, for download and upload.
+    pub fn waiting(&self) -> Result<[HashSet<u32>; 2]> {
+        let Some(device) = &self.device else { return Ok(Default::default()) };
+        let slots = |name| -> Result<HashSet<u32>> {
+            let classes = netlink::waiting_classes(name, HANDLE)?;
+            Ok(classes.into_iter().filter_map(|class| (class & 0xffff).checked_sub(FIRST_APP)).collect())
+        };
+        Ok([slots(IFB)?, slots(device)?])
     }
 
     pub fn set_networks(&mut self, networks: HashSet<Network>) -> Result<()> {

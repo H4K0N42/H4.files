@@ -74,6 +74,11 @@ impl Neighbours {
         self.used.push_back(used);
     }
 
+    /// What the other devices used lately, in bits per second.
+    pub fn rate(&self) -> Option<[u64; 2]> {
+        self.used.back().map(|used| used.map(|rate| rate as u64))
+    }
+
     /// What is left for the yielding programs. Some of the line stays free, since the others could not get faster
     /// otherwise, and nobody would notice that they want to.
     pub fn leftover(&self, line: [f64; 2]) -> Option<[f64; 2]> {
@@ -145,5 +150,8 @@ mod tests {
             neighbours.counted(now, [counted, 0]);
         }
         assert_eq!(neighbours.used, [[80.0 / 3.0, 0.0]]);
+        assert_eq!(neighbours.rate(), Some([26, 0]));
+        neighbours.forget();
+        assert_eq!(neighbours.rate(), None);
     }
 }

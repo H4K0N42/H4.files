@@ -15,6 +15,9 @@ const NLMSG_DONE: u16 = 3;
 const SOCK_DIAG_BY_FAMILY: u16 = 20;
 const DUMP: u16 = 0x301;
 
+const RTM_GETTCLASS: u16 = 42;
+const TCA_STATS2: u16 = 7;
+const TCA_STATS_QUEUE: u16 = 3;
 const RTM_NEWQDISC: u16 = 36;
 const RTM_DELQDISC: u16 = 37;
 const RTM_DELTFILTER: u16 = 45;
@@ -58,6 +61,49 @@ fn messages(mut data: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
         data = data.get((length + 3) & !3..).unwrap_or(&[]);
         Some((kind, content))
     })
+}
+
+/// Kind and content of the attributes in a message.
+fn attributes(mut data: &[u8]) -> impl Iterator<Item = (u16, &[u8])> {
+    const FLAGS: u16 = 0xc000;
+    std::iter::from_fn(move || {
+        let length = u16::from_ne_bytes(data.get(..2)?.try_into().ok()?) as usize;
+        let kind = u16::from_ne_bytes(data.get(2..4)?.try_into().ok()?) & !FLAGS;
+        let content = data.get(4..length)?;
+        data = data.get((length + 3) & !3..).unwrap_or(&[]);
+        Some((kind, content))
+    })
+}
+
+fn open_for_dumps(protocol: i32) -> io::Result<OwnedFd> {
+    let fd = open(protocol, 0, false)?;
+    let patience = libc::timeval { tv_sec: 2, tv_usec: 0 };
+    unsafe {
+        let length = size_of::<libc::timeval>() as u32;
+        libc::setsockopt(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVTIMEO, (&raw const patience).cast(), length);
+    }
+    Ok(fd)
+}
+
+fn dump(fd: &OwnedFd, kind: u16, question: &[u8], mut found: impl FnMut(&[u8])) -> io::Result<()> {
+    let mut request = vec![0; HEADER];
+    request[..4].copy_from_slice(&((HEADER + question.len()) as u32).to_ne_bytes());
+    request[4..6].copy_from_slice(&kind.to_ne_bytes());
+    request[6..8].copy_from_slice(&DUMP.to_ne_bytes());
+    request.extend_from_slice(question);
+    if unsafe { libc::send(fd.as_raw_fd(), request.as_ptr().cast(), request.len(), 0) } < 0 {
+        return Err(Error::last_os_error());
+    }
+    let mut buffer = vec![0; 1 << 17];
+    loop {
+        let length = receive(fd.as_raw_fd(), &mut buffer)?;
+        for (kind, message) in messages(&buffer[..length]) {
+            if kind == NLMSG_DONE || kind == NLMSG_ERROR {
+                return Ok(());
+            }
+            found(message);
+        }
+    }
 }
 
 pub struct Changes(OwnedFd);
@@ -110,45 +156,51 @@ fn is_loopback(address: &[u8]) -> bool {
 /// Cookies and inodes of the sockets that can have traffic with other machines.
 pub fn sockets() -> io::Result<HashMap<u64, u32>> {
     let mut found = HashMap::new();
-    let mut buffer = vec![0; 1 << 17];
-    let fd = open(libc::NETLINK_SOCK_DIAG, 0, false)?;
-    let patience = libc::timeval { tv_sec: 2, tv_usec: 0 };
-    unsafe {
-        let length = size_of::<libc::timeval>() as u32;
-        libc::setsockopt(fd.as_raw_fd(), libc::SOL_SOCKET, libc::SO_RCVTIMEO, (&raw const patience).cast(), length);
-    }
+    let fd = open_for_dumps(libc::NETLINK_SOCK_DIAG)?;
     for family in [libc::AF_INET, libc::AF_INET6] {
         for protocol in [libc::IPPROTO_TCP, libc::IPPROTO_UDP] {
-            let mut request = [0; HEADER + 56];
-            request[..4].copy_from_slice(&(HEADER as u32 + 56).to_ne_bytes());
-            request[4..6].copy_from_slice(&SOCK_DIAG_BY_FAMILY.to_ne_bytes());
-            request[6..8].copy_from_slice(&DUMP.to_ne_bytes());
-            request[HEADER] = family as u8;
-            request[HEADER + 1] = protocol as u8;
-            request[HEADER + 4..HEADER + 8].copy_from_slice(&STATES.to_ne_bytes());
-            if unsafe { libc::send(fd.as_raw_fd(), request.as_ptr().cast(), request.len(), 0) } < 0 {
-                return Err(Error::last_os_error());
-            }
-            'dump: loop {
-                let length = receive(fd.as_raw_fd(), &mut buffer)?;
-                for (kind, message) in messages(&buffer[..length]) {
-                    if kind == NLMSG_DONE || kind == NLMSG_ERROR {
-                        break 'dump;
-                    }
-                    // inet_diag_msg: remote address at 24, cookie at 44, inode at 68.
-                    if message.len() < 72 || is_loopback(&message[24..40]) {
-                        continue;
-                    }
-                    let cookie = u64::from_ne_bytes(message[44..52].try_into().unwrap());
-                    let inode = u32::from_ne_bytes(message[68..72].try_into().unwrap());
-                    if inode != 0 {
-                        found.insert(cookie, inode);
-                    }
+            let mut question = [0; 56];
+            question[0] = family as u8;
+            question[1] = protocol as u8;
+            question[4..8].copy_from_slice(&STATES.to_ne_bytes());
+            dump(&fd, SOCK_DIAG_BY_FAMILY, &question, |message| {
+                // inet_diag_msg: remote address at 24, cookie at 44, inode at 68.
+                if message.len() < 72 || is_loopback(&message[24..40]) {
+                    return;
                 }
-            }
+                let cookie = u64::from_ne_bytes(message[44..52].try_into().unwrap());
+                let inode = u32::from_ne_bytes(message[68..72].try_into().unwrap());
+                if inode != 0 {
+                    found.insert(cookie, inode);
+                }
+            })?;
         }
     }
     Ok(found)
+}
+
+/// The classes of a qdisc in which packets are waiting.
+pub fn waiting_classes(device: &str, qdisc: u32) -> io::Result<HashSet<u32>> {
+    let index = fs::read_to_string(format!("/sys/class/net/{device}/ifindex"))?;
+    let index: i32 = index.trim().parse().map_err(io::Error::other)?;
+    // tcmsg: device at 4, handle at 8, parent at 12, attributes from 20.
+    let mut question = [0; 20];
+    question[4..8].copy_from_slice(&index.to_ne_bytes());
+    question[12..16].copy_from_slice(&(qdisc << 16).to_ne_bytes());
+    let mut found = HashSet::new();
+    dump(&open_for_dumps(libc::NETLINK_ROUTE)?, RTM_GETTCLASS, &question, |message| {
+        if message.len() >= 20 && packets_waiting(&message[20..]) > 0 {
+            found.insert(u32::from_ne_bytes(message[8..12].try_into().unwrap()));
+        }
+    })?;
+    Ok(found)
+}
+
+fn packets_waiting(class: &[u8]) -> u32 {
+    let content = |data, wanted| attributes(data).find(|(kind, _)| *kind == wanted).map(|(_, content)| content);
+    content(class, TCA_STATS2)
+        .and_then(|statistics| content(statistics, TCA_STATS_QUEUE)?.get(..4)?.try_into().ok())
+        .map_or(0, u32::from_ne_bytes)
 }
 
 /// Finds the processes that hold the given socket inodes.
@@ -197,6 +249,20 @@ mod tests {
         };
         let inode = sockets().unwrap()[&cookie];
         assert_eq!(owners(HashSet::from([inode]))[&inode], std::process::id());
+    }
+
+    #[test]
+    fn reads_the_queue_of_a_class() {
+        let attribute = |kind: u16, content: &[u8]| {
+            let mut made = [(content.len() as u16 + 4).to_ne_bytes(), kind.to_ne_bytes()].concat();
+            made.extend_from_slice(content);
+            made.resize(made.len().next_multiple_of(4), 0);
+            made
+        };
+        let queue = attribute(TCA_STATS_QUEUE, &[7u32.to_ne_bytes(), 9000u32.to_ne_bytes()].concat());
+        let statistics = attribute(TCA_STATS2, &[attribute(1, &[1; 12]), queue].concat());
+        assert_eq!(packets_waiting(&[attribute(1, b"htb\0\0"), statistics].concat()), 7);
+        assert_eq!(packets_waiting(&attribute(1, b"htb\0")), 0);
     }
 
     #[test]

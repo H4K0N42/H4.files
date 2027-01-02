@@ -25,12 +25,13 @@ from PySide6.QtWidgets import (
 
 import theme
 from icons import Icons
-from widgets import DOWN, MEBIBYTE, UP, Graph, Priority, Share, Switch, bits, octets, short, size, sized
+from widgets import DOWN, MEBIBYTE, OTHERS_DOWN, OTHERS_UP, UP, Graph, Priority, Share, Switch, bits, octets, short, size, sized
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SERVICE = os.environ.get("NETPRIO_SOCKET", "/run/netprio/socket")
 NUMBERS = 96
 LIMIT = 156
+SLOWED = 64
 
 
 def button(text, action, kind=""):
@@ -232,6 +233,10 @@ class Row(QFrame):
         texts.addWidget(self.sub)
         texts.addStretch()
         layout.addLayout(texts, 1)
+        self.slowed = number_label(SLOWED)
+        self.slowed.setObjectName("slowed")
+        self.slowed.setFont(sized(self.slowed.font(), 13, tabular=True))
+        layout.addWidget(self.slowed)
         self.down = Speed()
         self.up = Speed()
         layout.addWidget(self.down)
@@ -282,12 +287,27 @@ class Row(QFrame):
             self.setProperty("selected", selected)
             self.style().polish(self)
 
+    def show_slowdown(self, slowed, blocked):
+        known = self.window_.line["known"]
+        self.slowed.setText(
+            "\n".join(
+                f"{arrow} −{min(part, 0.99):.0%}".replace("%", " %")
+                for arrow, part, measured in zip("↓↑", slowed, known)
+                if part is not None and measured
+            )
+        )
+        state = "blocked" if blocked else "slowed" if slowed != [None, None] else ""
+        if self.property("state") != state:
+            self.setProperty("state", state)
+            self.style().polish(self)
+
     def show_app(self, app):
         if not self.app:
             title = self.window_.icons.name(self.key, app["name"])
             self.name.setText(title)
             self.icon.setPixmap(self.window_.icons.pixmap(self.key, title, 26, self.devicePixelRatioF()))
         self.app = app
+        self.show_slowdown(app.get("slowed", [None, None]), app["blocked"])
         self.down.show_rate(app["rate"][0])
         self.up.show_rate(app["rate"][1])
         self.priority.show_level(app["priority"], app["effective"], app.get("yields") and self.window_.line.get("router"))
@@ -318,6 +338,44 @@ class Row(QFrame):
             self.limit.setProperty("on", bool(limits))
             self.limit.style().polish(self.limit)
         self.block.setText("Unblock" if app["blocked"] else "Block")
+
+
+class Traffic(QWidget):
+    def __init__(self, title, colors, *buttons):
+        super().__init__()
+        self.colors = colors
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        top = QHBoxLayout()
+        top.setSpacing(12)
+        self.title = QLabel(title, objectName="title")
+        self.title.setFixedHeight(34)
+        top.addWidget(self.title)
+        for made in buttons:
+            top.addWidget(made)
+        top.addStretch()
+        layout.addLayout(top)
+        speeds = QHBoxLayout()
+        speeds.setSpacing(28)
+        self.speeds = []
+        for _ in range(2):
+            label = QLabel()
+            label.setFont(sized(label.font(), 18, QFont.Weight.DemiBold, tabular=True))
+            label.setTextFormat(Qt.TextFormat.RichText)
+            self.speeds.append(label)
+            speeds.addWidget(label)
+        speeds.addStretch()
+        layout.addLayout(speeds)
+
+    def show_rates(self, rates):
+        for label, arrow, color, rate in zip(self.speeds, "↓↑", self.colors, rates or (None, None)):
+            number, unit = octets(rate).split() if rate is not None else ("–", "")
+            beside = f"{unit}&nbsp; {bits(rate)}" if unit else ""
+            label.setText(
+                f'<span style="color:{color.name()}">{arrow}</span> {number} '
+                f'<span style="color:{theme.MUTED}; font-size:13px; font-weight:400">{beside}</span>'
+            )
 
 
 class UsageRow(QFrame):
@@ -388,12 +446,13 @@ class Window(QWidget):
         super().__init__(objectName="window")
         self.setWindowTitle("Netprio")
         self.setFocusPolicy(Qt.FocusPolicy.ClickFocus)
-        self.setMinimumSize(940, 520)
+        self.setMinimumSize(1040, 520)
         self.resize(1080, 780)
         self.service = service
         self.apps = {}
         self.history = {}
         self.total = []
+        self.elsewhere = []
         self.line = {}
         self.settings = {}
         self.past = {}
@@ -449,26 +508,17 @@ class Window(QWidget):
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
 
+        self.back = button("Show all", lambda: self.select(None), "small")
+        self.own = Traffic("All programs", (DOWN, UP), self.back)
+        self.others = Traffic("Other devices", (OTHERS_DOWN, OTHERS_UP))
+        self.others.hide()
         summary = QHBoxLayout()
         summary.setContentsMargins(0, 0, 10, 0)
-        summary.setSpacing(28)
-        self.whose = QLabel("All programs", objectName="title")
-        self.whose.setFixedHeight(34)
-        self.back = button("Show all", lambda: self.select(None), "small")
-        summary.addWidget(self.whose)
-        summary.addWidget(self.back)
-        summary.addStretch()
-        self.current = []
-        for color in (DOWN, UP):
-            label = QLabel()
-            label.setFont(sized(label.font(), 18, QFont.Weight.DemiBold, tabular=True))
-            label.setTextFormat(Qt.TextFormat.RichText)
-            label.setProperty("dot", color.name())
-            self.current.append(label)
-            summary.addWidget(label)
+        summary.setSpacing(24)
+        summary.addWidget(self.own, 1)
+        summary.addWidget(self.others, 1)
         layout.addLayout(summary)
         layout.addSpacing(10)
-
         self.graph = Graph()
         self.graph.setFixedHeight(190)
         graph = QHBoxLayout()
@@ -497,6 +547,7 @@ class Window(QWidget):
         layout.addWidget(
             header(
                 ("Program", 0, LEFT),
+                ("Slowed", SLOWED, RIGHT),
                 ("Download", NUMBERS, RIGHT),
                 ("Upload", NUMBERS, RIGHT),
                 ("Priority", 284, LEFT),
@@ -613,12 +664,14 @@ class Window(QWidget):
         kind = message["type"]
         if kind == "history":
             self.total = [tuple(point) for point in message["total"]]
+            self.elsewhere = message.get("others", [])
             self.history = {key: [tuple(point) for point in points] for key, points in message["apps"].items()}
         elif kind == "state":
             self.settings, self.apps = message["settings"], {app["key"]: app for app in message["apps"]}
             self.line = message["line"]
             if message["second"]:
                 self.total = (self.total + [tuple(self.line["total"])])[-300:]
+                self.elsewhere = (self.elsewhere + [self.line.get("others")])[-300:]
                 for key, app in self.apps.items():
                     self.history[key] = (self.history.get(key, [(0, 0)] * 300) + [tuple(app["rate"])])[-300:]
                 self.history = {key: points for key, points in self.history.items() if key in self.apps}
@@ -645,17 +698,14 @@ class Window(QWidget):
         chosen = self.selected if self.selected in self.apps else None
         points = self.history.get(chosen, []) if chosen else self.total
         rates = self.apps[chosen]["rate"] if chosen else self.line["total"]
-        self.whose.setText(self.icons.name(chosen, self.apps[chosen]["name"]) if chosen else "All programs")
+        self.own.title.setText(self.icons.name(chosen, self.apps[chosen]["name"]) if chosen else "All programs")
         self.back.setVisible(bool(chosen))
-        for label, rate in zip(self.current, rates):
-            arrow = "↓" if label is self.current[0] else "↑"
-            number, unit = octets(rate).split()
-            label.setText(
-                f'<span style="color:{label.property("dot")}">{arrow}</span> {number} '
-                f'<span style="color:{theme.MUTED}; font-size:13px; font-weight:400">{unit}&nbsp; {bits(rate)}</span>'
-            )
         capacity = self.line["rates"][0] if self.settings["enabled"] and self.line["known"][0] else None
-        self.graph.show_points(points, capacity if not chosen else None)
+        shared = bool(self.line.get("router")) and "others" in self.line
+        self.own.show_rates(rates)
+        self.others.show_rates(self.line.get("others"))
+        self.others.setVisible(shared)
+        self.graph.show_points(points, self.elsewhere if shared else [], capacity if not chosen else None)
         self.capacity.setText(self.describe_line())
         self.edit.setVisible(self.settings["enabled"])
         self.show_rows(resort)

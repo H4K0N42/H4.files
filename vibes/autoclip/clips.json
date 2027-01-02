@@ -3,12 +3,12 @@
     "nicht witzig": "streamer/huebi/nein bin ich nicht witzig.mp3",
     "witzig": "streamer/huebi/finde ich witzig.mp3",
     "exakt": "freunde/enis/exakt.mp3",
-    "smart": "freunde/enis/voll smart.mp3",
+    "voll smart": "freunde/enis/voll smart.mp3",
     "verstehe ich nicht": "freunde/enis/versteh ich nicht.mp3",
     "versteh ich nicht": "freunde/enis/versteh ich nicht.mp3",
     "einfügen": "freunde/enis/und einfügen.mp3",
     "das geht nicht": "streamer/ohnepixel/das geht ja nicht das geht ja gar nicht.mp3",
-    "tschüss": "freunde/matti/tschüss tschüss familie gute nacht.mp3",
+    "tschüss familie": "freunde/matti/tschüss tschüss familie gute nacht.mp3",
     "ganz genau": "streamer/other/ja ganz genau.mp3",
     "bin tot": "freunde/nico/bin tot fuck.mp3",
     "dumme frage": "streamer/trymacs/eine scheißfrage das versteh ich auch nicht.mp3",
@@ -16,18 +16,31 @@
     "das darf nicht passieren": "streamer/trymacs/nein so das darf nicht passieren what the fuck.mp3",
     "scheiße gelabert": "streamer/trymacs/ich kannte mal einen der hat scheiße gelabert der ist jetzt tot.mp3",
     "das war ich": "streamer/trymacs/das war ich keine ahnung ich fands irgendwie lustig sorry.mp3",
-    "amerikanischer spion": "streamer/handofblood/das ist ein amerikanischer spion.mp3"
+    "amerikanischer spion": "streamer/handofblood/das ist ein amerikanischer spion.mp3",
+    "this is law": "freunde/niklas/hää bist du slow.mp3",
+    "würstchen": "freunde/nico/ich hol mir kurz würstchen ich bin gleich wieder da.mp3",
+    "nicht schon wieder": "streamer/hugo/nein nicht schon wieder meine kekse bitte nicht.mp3",
+    "good morning": "musik/Oil good morning.mp3",
+    "behindert": "freunde/chrissi/behindert.mp3",
+    "was war das": "streamer/bastighg/kevin was war das denn.mp3",
+    "unangenehm": "freunde/yao/Unangenehm.mp3",
+    "nicht bestanden": "tiktok/nicht bestanden ich könnte so austicken alter.mp3",
+    "das kannst du so nicht sagen": "freunde/nico/das kannst du so nicht sagen.mp3",
+    "ist falsch": "freunde/niklas/nein ist falsch arne doch ist richtig.mp3",
+    "thank you": "freunde/nico/thank you.mp3"
   },
   "normal": {
     "asozial": "streamer/huebi/das ist asozial.mp3",
     "gebannt": "streamer/trymacs/das ist eine total dumme scheißfrage du bist gebannt.mp3",
     "brain busted": "streamer/drachenlord/have you a brainschaden have you brain busted.mp3",
-    "brainschaden": "streamer/drachenlord/have you a brainschaden have you brain busted.mp3"
+    "brainschaden": "streamer/drachenlord/have you a brainschaden have you brain busted.mp3",
+    "brain charden": "streamer/drachenlord/have you a brainschaden have you brain busted.mp3",
+    "bis zu slow": "freunde/niklas/hää bist du slow.mp3",
+    "is this law": "freunde/niklas/hää bist du slow.mp3",
+    "applaus": "0cue/ein großen applaus.mp3"
   },
   "locker": {
     "bist du slow": "freunde/niklas/hää bist du slow.mp3",
-    "applaus": "0cue/ein großen applaus.mp3",
-    "trinkpause": "streamer/trymacs/ja kleine trinkpause.mp3",
-    "ich hol * würstchen": "freunde/nico/ich hol mir kurz würstchen ich bin gleich wieder da.mp3"
+    "trinkpause": "streamer/trymacs/ja kleine trinkpause.mp3"
   }
 }

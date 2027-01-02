@@ -34,6 +34,10 @@ struct App {
     rate: [u64; 2],
     unsaved: [u64; 2],
     history: History,
+    /// One bit for each of the last eight ticks, set if packets had to wait.
+    waited: [u8; 2],
+    /// How much slower than the whole line it is because of the rules, from 0 to 1.
+    slowed: [Option<f64>; 2],
     active: Instant,
     seen: Option<Instant>,
 }
@@ -56,6 +60,10 @@ impl History {
     fn add(&mut self, rate: [u64; 2]) {
         self.0.pop_front();
         self.0.push_back(rate);
+    }
+
+    fn recent(&self, way: usize) -> f64 {
+        self.0.iter().rev().take(3).map(|rate| rate[way] as f64).sum::<f64>() / 3.0
     }
 }
 
@@ -121,6 +129,8 @@ pub struct Daemon {
     /// Rules that could not be applied have to be tried again.
     stale: bool,
     total_history: History,
+    /// The speeds of the other devices, where known.
+    others_history: VecDeque<Option<[u64; 2]>>,
     begin: Instant,
 }
 
@@ -152,6 +162,12 @@ fn limit(value: &Value, lowest: u64) -> Result<u64> {
 
 fn flag(value: &Value) -> Result<bool> {
     value.as_bool().ok_or_else(|| format!("{value} is neither true nor false").into())
+}
+
+/// A program that has the line to itself is only as slow as the line, so that does not count.
+fn slowdown(waited: u8, rate: f64, whole: f64, line: f64, ceiling: f64) -> Option<f64> {
+    let held = ceiling < 0.9 * line || rate < 0.9 * whole;
+    (waited.count_ones() > 4 && held && rate < line).then(|| 1.0 - rate / line)
 }
 
 fn shorten(text: &str) -> String {
@@ -192,6 +208,7 @@ impl Daemon {
             measured: [0; 2],
             stale: false,
             total_history: History::new(),
+            others_history: [None; HISTORY].into(),
             begin: Instant::now(),
             options,
         };
@@ -217,6 +234,8 @@ impl Daemon {
             rate: [0; 2],
             unsaved: [0; 2],
             history: History::new(),
+            waited: [0; 2],
+            slowed: [None; 2],
             active: Instant::now(),
             seen: None,
         };
@@ -452,11 +471,12 @@ impl Daemon {
         Ok(())
     }
 
-    /// Keeps the limit for the programs that yield to other devices up to date.
+    /// Keeps the speed of the other devices and the limit for the programs that yield to them up to date.
     fn look_after_neighbours(&mut self) -> Result<()> {
         let now = self.begin.elapsed().as_secs_f64();
         self.neighbours.note(now, self.total);
         let needed = now < self.needed_until;
+        let wanted = needed || !self.clients.is_empty();
         if let Some(router) = &mut self.router {
             match router.answer() {
                 Some(Ok(report)) => {
@@ -464,7 +484,7 @@ impl Daemon {
                     // The modem counts what its own protocol needs as well.
                     self.modem_speed = report.speed.map(|speed| speed.map(|speed| 0.95 * speed));
                     self.ask_before = now + 60.0;
-                    if needed {
+                    if wanted {
                         self.neighbours.counted((report.at - self.begin).as_secs_f64(), report.counted);
                     }
                 }
@@ -476,7 +496,7 @@ impl Daemon {
                 }
                 None => {}
             }
-            let due = needed && self.neighbours.due(now) || !self.router_known || now >= self.ask_before;
+            let due = wanted && self.neighbours.due(now) || !self.router_known || now >= self.ask_before;
             if due && !router.waiting && now >= self.ask_after {
                 router.ask();
             }
@@ -484,10 +504,10 @@ impl Daemon {
         if let Some(autorate) = &mut self.autorate {
             autorate.set_ceilings(self.modem_speed);
         }
-        if !needed || self.neighbours.outdated(now) {
+        if !wanted || self.neighbours.outdated(now) {
             self.neighbours.forget();
         }
-        self.leftover = self.neighbours.leftover(self.line());
+        self.leftover = self.neighbours.leftover(self.line()).filter(|_| needed);
         self.shaper.set_leftover(self.leftover)
     }
 
@@ -564,6 +584,40 @@ impl Daemon {
         self.shaper.set_rates(self.rates())
     }
 
+    fn note_waiting(&mut self) -> Result<()> {
+        if !self.store.settings.enabled {
+            self.apps.values_mut().for_each(|app| app.waited = [0; 2]);
+            return Ok(());
+        }
+        let waiting = self.shaper.waiting()?;
+        for app in self.apps.values_mut() {
+            for way in [0, 1] {
+                app.waited[way] = app.waited[way] << 1 | waiting[way].contains(&app.slot) as u8;
+            }
+        }
+        Ok(())
+    }
+
+    fn find_slowed(&mut self) {
+        let line = self.line();
+        let slowed: Vec<_> = (self.apps.iter())
+            .map(|(key, app)| {
+                let rule = self.store.rule(key);
+                let leftover = self.leftover.filter(|_| self.yields(key, &rule));
+                let slowed = [0, 1].map(|way| {
+                    let limit = [rule.down, rule.up][way].map_or(f64::INFINITY, |limit| limit as f64);
+                    let ceiling = leftover.map_or(limit, |leftover| limit.min(leftover[way]));
+                    let whole = self.total_history.recent(way);
+                    slowdown(app.waited[way], app.history.recent(way), whole, line[way], ceiling)
+                });
+                (key.clone(), if rule.blocked { [None; 2] } else { slowed })
+            })
+            .collect();
+        for (key, slowed) in slowed {
+            self.apps.get_mut(&key).unwrap().slowed = slowed;
+        }
+    }
+
     fn second(&mut self, elapsed: f64) {
         let mut whole = [0; 2];
         for app in self.apps.values_mut() {
@@ -573,6 +627,9 @@ impl Daemon {
             whole = [whole[0] + app.rate[0], whole[1] + app.rate[1]];
         }
         self.total_history.add(whole);
+        self.others_history.pop_front();
+        self.others_history.push_back(self.neighbours.rate());
+        self.find_slowed();
         self.shaper.critical = [0, 1].map(|way| {
             let critical = self.apps.iter().filter(|(key, _)| self.store.rule(key).priority == Priority::Critical);
             critical.map(|(_, app)| app.rate[way]).sum()
@@ -606,6 +663,7 @@ impl Daemon {
                     "running": app.is_some_and(|app| !app.pids.is_empty()),
                     "focused": self.focused_app.as_deref() == Some(key),
                     "rate": app.map_or([0; 2], |app| app.rate),
+                    "slowed": app.map_or([None; 2], |app| app.slowed),
                     "seen": app.and_then(|app| app.seen).is_some_and(|seen| seen.elapsed() < span),
                     "effective": self.priority(key, &rule),
                     "priority": rule.priority,
@@ -627,6 +685,7 @@ impl Daemon {
                 "device": self.shaper.device,
                 "router": self.router_known,
                 "total": self.total_history.0.back(),
+                "others": self.others_history.back(),
                 "delay": autorate.filter(|autorate| autorate.busy()).and_then(|autorate| autorate.delay),
                 "known": autorate.map_or([true; 2], |autorate| [0, 1].map(|way| autorate.directions[way].knee.is_some() || self.modem_speed[way].is_some())),
                 "rates": if attached { self.rates().map(|rate| rate as u64) } else { [0; 2] },
@@ -638,7 +697,7 @@ impl Daemon {
     fn history(&self) -> Value {
         let apps: Map<String, Value> =
             self.apps.iter().map(|(key, app)| (key.to_string(), json!(app.history.0))).collect();
-        json!({"type": "history", "total": self.total_history.0, "apps": apps})
+        json!({"type": "history", "total": self.total_history.0, "others": self.others_history, "apps": apps})
     }
 
     fn command(&mut self, line: &[u8]) -> Result<Option<Value>> {
@@ -766,6 +825,7 @@ impl Daemon {
             }
         }
         attempt("traffic", self.tick(number, elapsed));
+        attempt("queues", self.note_waiting());
         self.focus.connect();
     }
 
@@ -834,5 +894,19 @@ impl Daemon {
         self.shaper.detach();
         let _ = std::fs::remove_file(&self.options.socket);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_rules_and_other_programs_slow_down() {
+        const NONE: f64 = f64::INFINITY;
+        assert_eq!(slowdown(0xff, 25e6, 90e6, 100e6, NONE), Some(0.75));
+        assert_eq!(slowdown(0xff, 10e6, 10e6, 100e6, 10e6), Some(0.9));
+        assert_eq!(slowdown(0xff, 80e6, 81e6, 100e6, NONE), None);
+        assert_eq!(slowdown(0b1001, 25e6, 90e6, 100e6, NONE), None);
     }
 }

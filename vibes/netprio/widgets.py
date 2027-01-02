@@ -1,13 +1,16 @@
 import math
+from itertools import groupby, pairwise
 
 from PySide6.QtCore import QLineF, QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPainterPath, QPen, QPolygonF
 from PySide6.QtWidgets import QAbstractButton, QSizePolicy, QWidget
 
 import theme
 
 DOWN = QColor(theme.BLUE)
 UP = QColor(theme.GREEN)
+OTHERS_DOWN = QColor(theme.ERROR)
+OTHERS_UP = QColor(theme.WARNING)
 LEVELS = [("low", "Low"), ("normal", "Normal"), ("high", "High"), ("critical", "Critical")]
 LEVEL_COLORS = {"low": theme.TEXT, "normal": theme.TEXT, "high": theme.BLUE, "critical": theme.WARNING}
 
@@ -141,18 +144,24 @@ class Switch(QAbstractButton):
 
 
 class Graph(QWidget):
-    LEFT, RIGHT, BOTTOM, TOP = 74, 74, 22, 8
+    LEFT, RIGHT, BOTTOM, TOP = 74, 86, 22, 8
 
     def __init__(self):
         super().__init__()
-        self.points = []
+        self.curves = []
         self.capacity = None
         self.hovered = None
         self.setMinimumHeight(150)
         self.setMouseTracking(True)
 
-    def show_points(self, points, capacity):
-        self.points = points
+    def show_points(self, points, others, capacity):
+        count = max(len(points), len(others))
+        self.curves = [
+            ([None] * (count - len(series)) + [point and point[way] for point in series], color)
+            for series, colors in ((points, (DOWN, UP)), (others, (OTHERS_DOWN, OTHERS_UP)))
+            for way, color in enumerate(colors)
+            if series
+        ]
         self.capacity = capacity
         self.update()
 
@@ -177,7 +186,7 @@ class Graph(QWidget):
         area = QRectF(
             self.LEFT, self.TOP, self.width() - self.LEFT - self.RIGHT, self.height() - self.TOP - self.BOTTOM
         )
-        peak = max((max(point) for point in self.points), default=0)
+        peak = max((rate for rates, _ in self.curves for rate in rates if rate is not None), default=0)
         step, top = self.scale(peak * 1.05)
 
         painter.setFont(sized(self.font(), 12, tabular=True))
@@ -194,7 +203,8 @@ class Graph(QWidget):
             painter.drawText(box, Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, left)
             box = QRectF(area.right() + 10, y - 8, self.RIGHT - 10, 16)
             painter.drawText(box, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, right)
-        count = max(2, len(self.points))
+        measured = len(self.curves[0][0]) if self.curves else 0
+        count = max(2, measured)
         for minutes in range(int((count - 1) / 60) + 1):
             x = area.right() - minutes * 60 / (count - 1) * area.width()
             box = QRectF(x - 40, area.bottom() + 5, 80, 16)
@@ -204,30 +214,31 @@ class Graph(QWidget):
             elif x < area.left() + 20:
                 box, align = QRectF(area.left(), area.bottom() + 5, 80, 16), Qt.AlignmentFlag.AlignLeft
             painter.drawText(box, align, "now" if minutes == 0 else f"{minutes} min ago")
-        if len(self.points) < 2:
+        if measured < 2:
             return
 
-        def spot(i, way):
-            return QPointF(
-                area.left() + i / (count - 1) * area.width(),
-                area.bottom() - min(1, self.points[i][way] / top) * area.height(),
-            )
+        def across(i):
+            return area.left() + i / (count - 1) * area.width()
+
+        def spot(i, rate):
+            return QPointF(across(i), area.bottom() - min(1, rate / top) * area.height())
 
         if self.capacity and self.capacity < top:
             y = area.bottom() - self.capacity / top * area.height()
             painter.setPen(QPen(QColor(theme.FAINT), 1, Qt.PenStyle.DashLine))
             painter.drawLine(QPointF(area.left(), y), QPointF(area.right(), y))
 
-        for way, color in ((0, DOWN), (1, UP)):
-            line = QPainterPath(spot(0, way))
-            for i in range(1, count):
-                line.lineTo(spot(i, way))
-            shade = QPainterPath(line)
-            shade.lineTo(area.bottomRight())
-            shade.lineTo(area.bottomLeft())
+        for rates, color in reversed(self.curves):
+            spots = [None if rate is None else spot(i, rate) for i, rate in enumerate(rates)]
+            shade = QPainterPath()
+            for known, run in groupby(spots, lambda point: point is not None):
+                if known:
+                    run = list(run)
+                    bottom = [QPointF(end.x(), area.bottom()) for end in (run[-1], run[0])]
+                    shade.addPolygon(QPolygonF(run + bottom))
             gradient = QLinearGradient(0, area.top(), 0, area.bottom())
             strong, weak = QColor(color), QColor(color)
-            strong.setAlpha(60 if way == 0 else 35)
+            strong.setAlpha(60 if color == DOWN else 35)
             weak.setAlpha(4)
             gradient.setColorAt(0, strong)
             gradient.setColorAt(1, weak)
@@ -235,28 +246,29 @@ class Graph(QWidget):
             painter.setBrush(Qt.BrushStyle.NoBrush)
             painter.setPen(QPen(color, 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.FlatCap))
             # One path of 300 points costs five times as much as its segments.
-            painter.drawLines([QLineF(spot(i - 1, way), spot(i, way)) for i in range(1, count)])
+            painter.drawLines([QLineF(a, b) for a, b in pairwise(spots) if a is not None and b is not None])
 
         if self.hovered is not None and area.left() <= self.hovered <= area.right():
             i = round((self.hovered - area.left()) / area.width() * (count - 1))
-            x = spot(i, 0).x()
+            x = across(i)
+            rates = [(rates[i], color) for rates, color in self.curves if rates[i] is not None]
             painter.setPen(QColor(theme.FAINT))
             painter.drawLine(QPointF(x, area.top()), QPointF(x, area.bottom()))
             painter.setPen(QPen(QColor(theme.BACKGROUND), 2))
-            for way, color in ((0, DOWN), (1, UP)):
+            for rate, color in reversed(rates):
                 painter.setBrush(color)
-                painter.drawEllipse(spot(i, way), 4.5, 4.5)
-            self.tip(painter, area, x, self.points[i], count - 1 - i)
+                painter.drawEllipse(spot(i, rate), 4.5, 4.5)
+            self.tip(painter, area, x, rates, count - 1 - i)
 
-    def tip(self, painter, area, x, point, ago):
-        box = QRectF(x + 12, area.top() + 6, 196, 66)
+    def tip(self, painter, area, x, rates, ago):
+        box = QRectF(x + 12, area.top() + 6, 196, 30 + 18 * len(rates))
         if box.right() > area.right():
             box.moveRight(x - 12)
         painter.setPen(QColor(theme.INPUT))
         painter.setBrush(QColor(theme.POPOVER))
         painter.drawRoundedRect(box, 8, 8)
         when = "now" if not ago else f"{ago} s ago" if ago < 60 else f"{ago // 60}:{ago % 60:02} min ago"
-        lines = [(when, None), *((f"{octets(rate)}   {bits(rate)}", color) for rate, color in zip(point, (DOWN, UP)))]
+        lines = [(when, None), *((f"{octets(rate)}   {bits(rate)}", color) for rate, color in rates)]
         for i, (text, color) in enumerate(lines):
             row = QRectF(box.left() + 12, box.top() + 7 + i * 18, box.width() - 24, 18)
             if color:

@@ -22,6 +22,7 @@ BLUE = "#7c9bff"
 GREEN = "#34d399"
 WARNING = "#fbbf24"
 ERROR = "#f87171"
+ORANGE = "#fb923c"
 ERROR_FIELD = "#3a1616"
 
 SHEET = f"""
@@ -30,6 +31,12 @@ QWidget#window {{ background: {BACKGROUND}; }}
 QFrame#row {{ border-radius: 8px; }}
 QFrame#row:hover {{ background: {ACCENT}; }}
 QFrame#row[selected="true"] {{ background: {SELECTED}; }}
+QFrame#row[state="slowed"] {{ background: #1c1004; }}
+QFrame#row[state="slowed"]:hover {{ background: #241506; }}
+QFrame#row[state="slowed"][selected="true"] {{ background: #2e1b08; }}
+QFrame#row[state="blocked"] {{ background: #1f0a0a; }}
+QFrame#row[state="blocked"]:hover {{ background: #280e0e; }}
+QFrame#row[state="blocked"][selected="true"] {{ background: #321212; }}
 QFrame#popup {{ background: {POPOVER}; border: 1px solid {INPUT}; border-top-color: #232323; border-radius: 8px; }}
 QFrame#group {{ background: {FIELD}; border-radius: 8px; }}
 
@@ -39,6 +46,7 @@ QLabel#column {{ color: {FAINT}; font-size: 12px; font-weight: 500; }}
 QLabel#sub {{ color: {FAINT}; font-size: 12px; }}
 QLabel#sub[blocked="true"] {{ color: {ERROR}; }}
 QLabel#number[faint="true"] {{ color: {FAINT}; }}
+QLabel#slowed {{ color: {ORANGE}; }}
 QLabel#bits {{ color: {MUTED}; }}
 
 QPushButton {{

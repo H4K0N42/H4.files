@@ -37,7 +37,7 @@
       pinentry-qt
       fastfetch
       htop
-      python3
+      (removeAttrs python3 [ "doc" ])
       adafruit-ampy
       adwaita-icon-theme
       hicolor-icon-theme

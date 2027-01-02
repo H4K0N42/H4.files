@@ -215,15 +215,21 @@ let
   setup = ''
     import json
 
+    slowed = {}
+
     def command(*parts):
         words = " ".join("'" + json.dumps(part) + "'" for part in parts)
         return json.loads(pc.succeed(f"${python} ${client} {words}"))
 
     def measure(*loads, seconds=20):
         """Runs (program, port, extra arguments) at the same time and returns their speed in Mbit/s."""
+        global slowed
         for program, port, extra in loads:
             pc.execute(f"{program} -c 203.0.113.1 -p {port} -t {seconds} -O 4 -J {extra} >/tmp/{program}.json 2>/tmp/{program}.log &")
-        pc.sleep(seconds + 7)
+        pc.sleep(seconds - 2)
+        slowed = {app["key"]: app["slowed"] for app in command()["apps"]}
+        print("RESULT slowed", {program: slowed[program] for program, _, _ in loads})
+        pc.sleep(9)
         found = {}
         for program, _, _ in loads:
             result = json.loads(pc.succeed(f"cat /tmp/{program}.json"))
@@ -272,6 +278,7 @@ pkgs.linkFarm "netprio" (
       with subtest("downloads: low makes room for normal"):
           speed = measure(("steam", 5201, "-R -P 8"), ("browser", 5202, "-R"))
           assert speed["browser"] > 5 * speed["steam"], speed
+          assert slowed["steam"][0] > 0.7, slowed
 
       with subtest("normal keeps its share next to a greedy high"):
           command({"cmd": "rule", "app": "steam", "priority": "high"})
@@ -287,12 +294,14 @@ pkgs.linkFarm "netprio" (
 
       with subtest("low gets everything while nobody else wants it"):
           assert measure(("steam", 5201, "-R -P 8"))["steam"] > 65
+          assert slowed["steam"] == [None, None], slowed
 
       with subtest("uploads: critical, normal and low"):
           measure(("browser", 5201, "-P 4"), seconds=40)
           speed = measure(("steam", 5201, "-P 8"), ("obs", 5202, "-b 8M"), ("browser", 5203, "-P 4"))
           assert speed["obs"] > 7, speed
           assert speed["browser"] > 5 * speed["steam"], speed
+          assert slowed["steam"][1] > 0.7 and slowed["obs"] == [None, None], slowed
 
       with subtest("usage and cleanup"):
           usage = command({"cmd": "usage", "period": "month"})
@@ -322,6 +331,7 @@ pkgs.linkFarm "netprio" (
       with subtest("limits"):
           command({"cmd": "rule", "app": "browser", "down": 10_000_000, "up": 3_000_000})
           assert 8 < measure(("browser", 5201, "-R -P 3"), seconds=10)["browser"] < 11
+          assert slowed["browser"][0] and not slowed["browser"][1], slowed
           assert 2 < measure(("browser", 5201, ""), seconds=10)["browser"] < 3.6
 
       with subtest("blocking"):
@@ -432,6 +442,8 @@ pkgs.linkFarm "netprio" (
           beside = steam()
           print("RESULT neighbour", speed, "steam", beside["rate"])
           assert speed > 60 and beside["yielding"], beside
+          others = command()["line"]["others"]
+          assert others and others[0] > 30e6, others
           pc.sleep(22)
           after = steam()
           assert after["rate"][0] > 75e6 and not after["yielding"], after
