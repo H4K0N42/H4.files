@@ -223,7 +223,7 @@ Priorities only work while the PC itself is the bottleneck, so
 `autorate.rs` keeps the limit just below the line speed by watching pings under load; the DSL speed from the FRITZ!Box is
 the start value and upper bound. Traffic within the home network is
 neither limited nor counted. Programs on Low also yield to other devices (`neighbours.rs`, a second click on Low, which turns red): `router.rs` asks the
-FRITZ!Box for the traffic of the whole line (UPnP, no password, renewed every 3 seconds), and minus the PC's own that is what the others use. The window shows it in the graph, so the router is asked all the time while the tray icon runs.
+FRITZ!Box for the traffic of the whole line (UPnP, no password, renewed every 3 seconds), and minus the PC's own that is what the others use.
 With a VPN the tunnel is shaped instead of `enp7s0`. Rules and usage are in
 `/var/lib/netprio`. `cargo test` covers the logic (needs `NETPRIO_BPF`, the compiled kernel part; the Nix build runs it too). `test.nix` tests all of it in VMs against a simulated slow line (command in its first line, about 5 minutes);
 never try changes to the service on the real network first. `theme.py` follows the dark theme of T3 Code.
@@ -242,7 +242,11 @@ timer in the driver, which `refresh.py` raises from 60 Hz). QEMU holds Windows b
 drawn a frame, and GTK draws OpenGL under Wayland with a fixed 60 Hz, so `spice-gtk-niri.patch` draws every frame at once. The patch also gives all keys
 to Windows except Super, which releases keyboard and mouse while it is held. For games it switches to relative mouse movement: `mouse.ps1` watches in Windows whether the
 pointer is hidden or empty, and reports it over the port `org.windows-vm.mouse`. Motion is sent in steps of at most 127, since the mouse driver cuts off the rest. The VM has no tablet device, since its clicks would also move the pointer; positions come from the SPICE agent. The SPICE agent, which `boot.ps1` installs, fits the resolution to the window and shares the clipboard.
-Desktop and single windows are two separate sessions in Windows, so programs opened in one are not visible in the other, and only one of them can be active.
+The entries "WIN Live …" show single windows without a remote desktop: `seamless/` (Rust, GTK 3) opens a window in niri for each one in Windows, and
+`agent/` (Rust, `agent.exe` on the CD) reports them over the port `org.windows-vm.windows` and brings the one to the front that has the focus in niri. Windows draws only
+one picture, so only that window is live; the others keep their last picture in grayscale. The screen of the VM is a single widget of spice-gtk that moves between the
+windows, and always has the size of the largest monitor; the agent puts the window into its top left corner. They run in the session of the desktop, so programs keep running when switching between the two.
+Desktop and single windows over the remote desktop are two separate sessions in Windows, so programs opened in one are not visible in the other, and only one of them can be active.
 `boot.ps1` sets up two tasks that switch: `windows-vm-leave` puts the desktop away when a connection starts (`windows` therefore knocks with an empty
 connection before it signs in, otherwise the sign-in hangs), and `windows-vm-return` (`return.ps1`) brings it back after the last one ended. When the desktop is closed in niri,
 `windows` connects again with `rundll32.exe`, which has no window of its own, and the single windows come back.

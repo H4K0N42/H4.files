@@ -300,3 +300,32 @@
  
      msg = mouse_position(SPICE_INPUTS_CHANNEL(channel));
      if (msg) {
+--- a/src/spice-widget.c
++++ b/src/spice-widget.c
+@@ -638,7 +638,12 @@
+     if (!spice_egl_init(display, &err)) {
+         g_critical("egl init failed: %s", err->message);
+         g_clear_error(&err);
++        return;
+     }
++
++    /* In another window the size can be the same as before, and then nothing else sets it. */
++    gint scale_factor = gtk_widget_get_scale_factor(GTK_WIDGET(display));
++    spice_egl_resize_display(display, display->priv->ww * scale_factor, display->priv->wh * scale_factor);
+ }
+ #endif
+ 
+@@ -2347,6 +2352,13 @@
+ #ifdef HAVE_EGL
+     if (display->priv->egl.context_ready) {
+         spice_egl_unrealize_display(display);
++        /* windows-vm-seamless moves the widget to another window. Windows would wait forever
++         * for a frame that was not drawn before that. */
++        display->priv->egl.context_ready = FALSE;
++        if (display->priv->egl.call_draw_done) {
++            display->priv->egl.call_draw_done = FALSE;
++            spice_display_channel_gl_draw_done(display->priv->display);
++        }
+     }
+ #endif
+     g_weak_ref_set(&display->priv->overlay_weak_ref, NULL);

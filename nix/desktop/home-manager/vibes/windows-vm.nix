@@ -37,6 +37,23 @@ let
     '';
   });
 
+  seamless = pkgs.rustPlatform.buildRustPackage {
+    name = "windows-vm-seamless";
+    src = ../../../../vibes/windows-vm/seamless;
+    cargoLock.lockFile = ../../../../vibes/windows-vm/seamless/Cargo.lock;
+    nativeBuildInputs = [
+      pkgs.pkg-config
+      pkgs.wrapGAppsHook3
+    ];
+    buildInputs = [
+      pkgs.gtk3
+      pkgs.libvirt
+      pkgs.spice-protocol
+      spice-gtk
+    ];
+    meta.mainProgram = "windows-vm-seamless";
+  };
+
   windows = pkgs.writeShellApplication {
     name = "windows";
     runtimeInputs = [
@@ -47,6 +64,7 @@ let
       pkgs.libvirt
       pkgs.netcat
       pkgs.procps
+      seamless
       viewer
     ];
     text = ''
@@ -100,7 +118,14 @@ let
       # back when it is closed.
       state=$XDG_RUNTIME_DIR/windows-rdp
       connection='^[^ ]*sdl-freerdp /v:'
-      desktop='virt-viewer.* --name=Windows '
+      desktop='virt-viewer.* --name=Windows |windows-vm-seamless'
+
+      if [ "''${1:-}" = seamless ]; then
+        echo $$ > "$state"
+        pkill -f "$connection" || true
+        pkill -f 'virt-viewer.* --name=Windows ' || true
+        exec windows-vm-seamless "$2"
+      fi
 
       if [ $# -eq 0 ]; then
         restore=0
@@ -148,14 +173,25 @@ let
     '';
   };
 
+  officeFolder = ''C:\Program Files\Microsoft Office\root\Office16'';
+
   office = name: program: {
     name = "WIN ${name}";
     exec = toString (
       pkgs.writeShellScript "windows-${program}" ''
-        exec ${lib.getExe windows} 'C:\Program Files\Microsoft Office\root\Office16\${program}' ${name}
+        exec ${lib.getExe windows} '${officeFolder}\${program}' ${name}
       ''
     );
     categories = [ "Office" ];
+  };
+
+  live = name: program: {
+    name = "WIN Live ${name}";
+    exec = toString (
+      pkgs.writeShellScript "windows-live-${name}" ''
+        exec ${lib.getExe windows} seamless '${program}'
+      ''
+    );
   };
 in
 {
@@ -178,6 +214,10 @@ in
     windows-word = office "Word" "WINWORD.EXE";
     windows-excel = office "Excel" "EXCEL.EXE";
     windows-powerpoint = office "PowerPoint" "POWERPNT.EXE";
+    windows-live-word = live "Word" "${officeFolder}\\WINWORD.EXE";
+    windows-live-excel = live "Excel" "${officeFolder}\\EXCEL.EXE";
+    windows-live-powerpoint = live "PowerPoint" "${officeFolder}\\POWERPNT.EXE";
+    windows-live-explorer = live "Explorer" "C:\\";
     windows-desktop = {
       name = "WIN Desktop";
       exec = lib.getExe windows;

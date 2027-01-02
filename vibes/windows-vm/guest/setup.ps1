@@ -32,7 +32,8 @@ New-NetFirewallRule -Name windows-vm-block -DisplayName 'windows-vm block' -Dire
 
 $folder = "$env:ProgramFiles\windows-vm"
 New-Item $folder -ItemType Directory -Force | Out-Null
-Copy-Item "$PSScriptRoot\boot.ps1", "$PSScriptRoot\idle.ps1", "$PSScriptRoot\mouse.ps1", "$PSScriptRoot\return.ps1" $folder -Force
+Get-Process agent -ErrorAction SilentlyContinue | Where-Object Path -eq "$folder\agent.exe" | Stop-Process -Force -PassThru | Wait-Process
+Copy-Item "$PSScriptRoot\agent.exe", "$PSScriptRoot\boot.ps1", "$PSScriptRoot\idle.ps1", "$PSScriptRoot\mouse.ps1", "$PSScriptRoot\return.ps1" $folder -Force
 $action = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$folder\boot.ps1`""
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask windows-vm -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $settings `

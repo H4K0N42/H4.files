@@ -81,6 +81,13 @@ let
 
   # Yttrium publishes the private key of its certificate, so trusting it would let anyone sign
   # software for this Windows. Sign with a key that is gone after the build instead.
+  agent = pkgs.pkgsCross.mingw-msvcrt-x86_64.rustPlatform.buildRustPackage {
+    name = "windows-vm-agent";
+    src = ../../../../vibes/windows-vm/agent;
+    cargoLock.lockFile = ../../../../vibes/windows-vm/agent/Cargo.lock;
+    doCheck = false;
+  };
+
   guestTools =
     pkgs.runCommand "windows-vm-tools.iso"
       {
@@ -119,6 +126,7 @@ let
         rm iso/*/*.pdb
         cp -r ${pkgs.win-spice}/amd64/vdagent iso/vdagent
         cp ${../../../../vibes/windows-vm/guest}/* iso/
+        cp ${agent}/bin/windows-vm-agent.exe iso/agent.exe
         chmod -R u+w iso
         unix2dos -q iso/*.cmd iso/*.ps1
 
@@ -240,6 +248,10 @@ let
         </graphics>
         <channel type='spicevmc'>
           <target type='virtio' name='com.redhat.spice.0'/>
+        </channel>
+        <channel type='spiceport'>
+          <source channel='org.windows-vm.windows'/>
+          <target type='virtio' name='org.windows-vm.windows'/>
         </channel>
         <channel type='spiceport'>
           <source channel='org.windows-vm.mouse'/>

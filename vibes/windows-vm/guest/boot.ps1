@@ -8,7 +8,7 @@ $control = 'HKLM:\SYSTEM\CurrentControlSet\Control'
 if ($vm) {
     try {
         $cd = [IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.VolumeLabel -eq 'WINDOWS-VM' } | Select-Object -First 1
-        $changed = foreach ($name in 'idle.ps1', 'mouse.ps1', 'return.ps1', 'boot.ps1') {
+        $changed = foreach ($name in 'agent.exe', 'idle.ps1', 'mouse.ps1', 'return.ps1', 'boot.ps1') {
             $new = "$($cd.RootDirectory)$name"
             $old = "$PSScriptRoot\$name"
             if ($cd -and (-not (Test-Path $old) -or (Get-FileHash $new).Hash -ne (Get-FileHash $old).Hash)) {
@@ -65,6 +65,9 @@ if ($vm) {
     $mouse = New-ScheduledTaskAction -Execute conhost.exe -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\mouse.ps1`""
     Register-ScheduledTask windows-vm-mouse -Action $mouse -Trigger (New-ScheduledTaskTrigger -AtLogOn -User "$env:COMPUTERNAME\Hagen") `
         -Settings $settings -Force -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\Hagen" -LogonType Interactive -RunLevel Highest) | Out-Null
+    Register-ScheduledTask windows-vm-agent -Action (New-ScheduledTaskAction -Execute "$PSScriptRoot\agent.exe") `
+        -Trigger (New-ScheduledTaskTrigger -AtLogOn -User "$env:COMPUTERNAME\Hagen") -Settings $settings -Force `
+        -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\Hagen" -LogonType Interactive -RunLevel Highest) | Out-Null
 
     # The desktop is shown on the screen of the VM, single windows come over the remote desktop, and Windows
     # only allows one of them at a time. A connection would first ask the desktop for permission.
