@@ -8,7 +8,7 @@ $control = 'HKLM:\SYSTEM\CurrentControlSet\Control'
 if ($vm) {
     try {
         $cd = [IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.VolumeLabel -eq 'WINDOWS-VM' } | Select-Object -First 1
-        $changed = foreach ($name in 'idle.ps1', 'return.ps1', 'boot.ps1') {
+        $changed = foreach ($name in 'idle.ps1', 'mouse.ps1', 'return.ps1', 'boot.ps1') {
             $new = "$($cd.RootDirectory)$name"
             $old = "$PSScriptRoot\$name"
             if ($cd -and (-not (Test-Path $old) -or (Get-FileHash $new).Hash -ne (Get-FileHash $old).Hash)) {
@@ -48,8 +48,10 @@ Set-ItemProperty "$control\Terminal Server" fDenyTSConnections ([int](-not $vm))
 Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System' LocalAccountTokenFilterPolicy ([int]$vm) -Type DWord
 
 if ($vm) {
-    New-NetFirewallRule -PolicyStore ActiveStore -Name windows-vm-allow -DisplayName 'windows-vm allow' -Direction Inbound `
-        -Protocol TCP -LocalPort 445, 3389 -RemoteAddress 192.168.122.1 -Profile Any -Action Allow | Out-Null
+    if (-not (Get-NetFirewallRule -PolicyStore ActiveStore -Name windows-vm-allow -ErrorAction SilentlyContinue)) {
+        New-NetFirewallRule -PolicyStore ActiveStore -Name windows-vm-allow -DisplayName 'windows-vm allow' -Direction Inbound `
+            -Protocol TCP -LocalPort 445, 3389 -RemoteAddress 192.168.122.1 -Profile Any -Action Allow | Out-Null
+    }
     if (-not (Get-SmbShare ssd -ErrorAction SilentlyContinue)) {
         New-SmbShare ssd "$env:SystemDrive\" -Temporary -FullAccess "$env:COMPUTERNAME\Hagen" | Out-Null
     }
@@ -60,6 +62,9 @@ if ($vm) {
         -Settings $settings -Force -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\Hagen" -LogonType Interactive -RunLevel Highest) | Out-Null
     Register-ScheduledTask windows-vm-idle-system -Action $action -Settings $settings -User SYSTEM -RunLevel Highest -Force | Out-Null
     Start-ScheduledTask windows-vm-idle-system
+    $mouse = New-ScheduledTaskAction -Execute conhost.exe -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\mouse.ps1`""
+    Register-ScheduledTask windows-vm-mouse -Action $mouse -Trigger (New-ScheduledTaskTrigger -AtLogOn -User "$env:COMPUTERNAME\Hagen") `
+        -Settings $settings -Force -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\Hagen" -LogonType Interactive -RunLevel Highest) | Out-Null
 
     # The desktop is shown on the screen of the VM, single windows come over the remote desktop, and Windows
     # only allows one of them at a time. A connection would first ask the desktop for permission.

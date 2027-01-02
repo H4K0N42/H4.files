@@ -108,3 +108,31 @@
  }
  
  bool sdl_wayland_has_border_insets()
+--- a/client/SDL/SDL3/sdl_context.cpp
++++ b/client/SDL/SDL3/sdl_context.cpp
+@@ -1938,8 +1938,25 @@
+ 	return r;
+ }
+ 
++/* Super belongs to the compositor. Its shortcuts only work without a grab. When a window gets the
++ * focus while Super is held, SDL reports the key as pressed after that. */
++static void updateKeyboardGrab(const SDL_Event& ev)
++{
++	const bool key = (ev.type == SDL_EVENT_KEY_DOWN) || (ev.type == SDL_EVENT_KEY_UP);
++	if (key && (ev.key.scancode != SDL_SCANCODE_LGUI) && (ev.key.scancode != SDL_SCANCODE_RGUI))
++		return;
++	if (!key && (ev.type != SDL_EVENT_WINDOW_FOCUS_GAINED))
++		return;
++	auto window = SDL_GetWindowFromID(key ? ev.key.windowID : ev.window.windowID);
++	if (window)
++		SDL_SetWindowKeyboardGrab(window, ev.type != SDL_EVENT_KEY_DOWN);
++}
++
+ bool SdlContext::handleEvent(const SDL_Event& ev)
+ {
++	if (freerdp_settings_get_bool(context()->settings, FreeRDP_GrabKeyboard))
++		updateKeyboardGrab(ev);
++
+ 	if ((ev.type >= SDL_EVENT_DISPLAY_FIRST) && (ev.type <= SDL_EVENT_DISPLAY_LAST))
+ 	{
+ 		const auto& dev = ev.display;

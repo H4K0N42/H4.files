@@ -98,7 +98,7 @@ let
         mkdir iso
         mv Install_Debug/Win11/amd64 iso/driver
         # Windows only replaces an installed driver with a newer one.
-        sed 's/^\(DriverVer.*\)\.1\r$/\1.4\r/' iso/driver/viogpu3d.inf > viogpu3d.inf
+        sed 's/^\(DriverVer.*\)\.1\r$/\1.6\r/' iso/driver/viogpu3d.inf > viogpu3d.inf
         ! cmp -s viogpu3d.inf iso/driver/viogpu3d.inf
         replace() {
           python3 ${../../../../vibes/windows-vm/catalog.py} iso/driver/viogpu3d.cat "iso/driver/$2" "$1"
@@ -106,7 +106,13 @@ let
         }
         replace viogpu3d.inf viogpu3d.inf
         replace ${yttriumD3d}/viogpu_d3d10.dll x64/viogpu_d3d10_x64.dll
-        for driver in NetKVM viostor vioserial; do
+        python3 ${../../../../vibes/windows-vm/refresh.py} iso/driver/viogpu3d.sys viogpu3d.sys
+        replace viogpu3d.sys viogpu3d.sys
+        for arch in x64 x86; do
+          python3 ${../../../../vibes/windows-vm/opaque.py} iso/driver/$arch/viogpu_wgl_$arch.dll viogpu_wgl.dll
+          replace viogpu_wgl.dll $arch/viogpu_wgl_$arch.dll
+        done
+        for driver in NetKVM viostor vioserial vioinput; do
           mkdir iso/''${driver,,}
           cp ${pkgs.virtio-win}/$driver/w11/amd64/* iso/''${driver,,}/
         done
@@ -224,7 +230,7 @@ let
           <source network='default'/>
           <model type='virtio'/>
         </interface>
-        <input type='tablet' bus='usb'/>
+        <input type='mouse' bus='virtio'/>
         <tpm model='tpm-crb'>
           <backend type='emulator' version='2.0'/>
         </tpm>
@@ -234,6 +240,10 @@ let
         </graphics>
         <channel type='spicevmc'>
           <target type='virtio' name='com.redhat.spice.0'/>
+        </channel>
+        <channel type='spiceport'>
+          <source channel='org.windows-vm.mouse'/>
+          <target type='virtio' name='org.windows-vm.mouse'/>
         </channel>
         <sound model='ich9'/>
         <audio id='1' type='spice'/>

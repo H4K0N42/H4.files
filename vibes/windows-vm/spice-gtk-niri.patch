@@ -1,0 +1,302 @@
+--- a/src/spice-widget-priv.h
++++ b/src/spice-widget-priv.h
+@@ -98,6 +98,7 @@
+     int                     mouse_button_mask;
+     int                     mouse_grab_active;
+     bool                    mouse_have_pointer;
++    gboolean                game_mouse;
+     GdkCursor               *mouse_cursor;
+     GdkPixbuf               *mouse_pixbuf;
+     GdkPoint                mouse_hotspot;
+--- a/src/spice-widget.c
++++ b/src/spice-widget.c
+@@ -873,6 +873,30 @@
+ /* FIXME: gdk_keyboard_grab/ungrab() is deprecated */
+ G_GNUC_BEGIN_IGNORE_DEPRECATIONS
+ 
++static gboolean super_held(SpiceDisplay *display)
++{
++    GdkKeymap *keymap = gdk_keymap_get_for_display(gtk_widget_get_display(GTK_WIDGET(display)));
++
++    return (gdk_keymap_get_modifier_state(keymap) & (GDK_SUPER_MASK | GDK_MOD4_MASK)) != 0;
++}
++
++static gboolean grab_again(gpointer data)
++{
++    SpiceDisplay *display = data;
++
++    if (gtk_widget_get_realized(GTK_WIDGET(display)) && gtk_widget_is_focus(GTK_WIDGET(display))) {
++        try_keyboard_grab(display);
++        try_mouse_grab(display);
++    }
++    return G_SOURCE_REMOVE;
++}
++
++/* The state of the modifiers only arrives after the event for the key or the focus. */
++static void grab_soon(SpiceDisplay *display)
++{
++    g_timeout_add_full(G_PRIORITY_DEFAULT, 30, grab_again, g_object_ref(display), g_object_unref);
++}
++
+ static void try_keyboard_grab(SpiceDisplay *display)
+ {
+     GtkWidget *widget = GTK_WIDGET(display);
+@@ -890,6 +914,8 @@
+         return;
+     if (d->keyboard_grab_active)
+         return;
++    if (super_held(display))
++        return;
+ #ifdef G_OS_WIN32
+     if (!d->keyboard_have_focus)
+         return;
+@@ -1223,6 +1249,8 @@
+         return;
+     if (d->mouse_grab_active)
+         return;
++    if (super_held(display))
++        return;
+ 
+     if (!do_pointer_grab(display))
+         return;
+@@ -1667,50 +1695,6 @@
+     }
+ }
+ 
+-static gboolean check_for_grab_key(SpiceDisplay *display, int type, int keyval,
+-                                   int check_type, int reset_type)
+-{
+-    SpiceDisplayPrivate *d = display->priv;
+-    int i;
+-
+-    if (!d->grabseq->nkeysyms)
+-        return FALSE;
+-
+-    if (type == check_type) {
+-        /* Record the new key */
+-        for (i = 0 ; i < d->grabseq->nkeysyms ; i++)
+-            if (d->grabseq->keysyms[i] == keyval)
+-                d->activeseq[i] = TRUE;
+-
+-        /* Return if any key is missing */
+-        for (i = 0 ; i < d->grabseq->nkeysyms ; i++)
+-            if (d->activeseq[i] == FALSE)
+-                return FALSE;
+-
+-        /* resets the whole grab sequence on success */
+-        memset(d->activeseq, 0, sizeof(gboolean) * d->grabseq->nkeysyms);
+-        return TRUE;
+-    } else if (type == reset_type) {
+-        /* reset key event type resets the whole grab sequence */
+-        memset(d->activeseq, 0, sizeof(gboolean) * d->grabseq->nkeysyms);
+-        d->seq_pressed = FALSE;
+-        return FALSE;
+-    } else
+-        g_warn_if_reached();
+-
+-    return FALSE;
+-}
+-
+-static gboolean check_for_grab_key_pressed(SpiceDisplay *display, int type, int keyval)
+-{
+-    return check_for_grab_key(display, type, keyval, GDK_KEY_PRESS, GDK_KEY_RELEASE);
+-}
+-
+-static gboolean check_for_grab_key_released(SpiceDisplay *display, int type, int keyval)
+-{
+-    return check_for_grab_key(display, type, keyval, GDK_KEY_RELEASE, GDK_KEY_PRESS);
+-}
+-
+ static void update_display(SpiceDisplay *display)
+ {
+ #ifdef G_OS_WIN32
+@@ -1759,32 +1743,21 @@
+     }
+ 
+ #endif
+-    DISPLAY_DEBUG(display, "%s %s: keycode: %d  state: %u  group %d modifier %d",
+-                  __FUNCTION__, key->type == GDK_KEY_PRESS ? "press" : "release",
+-                  key->hardware_keycode, key->state, key->group, key->is_modifier);
+-
+-    if (!d->seq_pressed && check_for_grab_key_pressed(display, key->type, key->keyval)) {
+-        g_signal_emit(widget, signals[SPICE_DISPLAY_GRAB_KEY_PRESSED], 0);
+-
+-        if (d->mouse_mode == SPICE_MOUSE_MODE_SERVER) {
+-            if (d->mouse_grab_active)
+-                try_mouse_ungrab(display);
+-            else
+-                try_mouse_grab(display);
+-        }
+-        d->seq_pressed = TRUE;
+-    } else if (d->seq_pressed && check_for_grab_key_released(display, key->type, key->keyval)) {
+-        release_keys(display);
+-        if (!d->keyboard_grab_released) {
+-            d->keyboard_grab_released = TRUE;
++    /* Super belongs to the compositor. Its shortcuts only work without a grab. */
++    if (key->keyval == GDK_KEY_Super_L || key->keyval == GDK_KEY_Super_R) {
++        if (key->type == GDK_KEY_PRESS) {
++            try_mouse_ungrab(display);
+             try_keyboard_ungrab(display);
+         } else {
+-            d->keyboard_grab_released = FALSE;
+-            try_keyboard_grab(display);
++            grab_soon(display);
+         }
+-        d->seq_pressed = FALSE;
++        return true;
+     }
+ 
++    DISPLAY_DEBUG(display, "%s %s: keycode: %d  state: %u  group %d modifier %d",
++                  __FUNCTION__, key->type == GDK_KEY_PRESS ? "press" : "release",
++                  key->hardware_keycode, key->state, key->group, key->is_modifier);
++
+     if (!d->inputs)
+         return true;
+ 
+@@ -2018,7 +1991,7 @@
+     if (d->keyboard_grab_released)
+         memset(d->activeseq, 0, sizeof(gboolean) * d->grabseq->nkeysyms);
+     update_keyboard_focus(display, true);
+-    try_keyboard_grab(display);
++    grab_soon(display);
+ 
+     if (gtk_widget_get_realized(widget))
+         update_display(display);
+@@ -2697,7 +2670,8 @@
+         d->mouse_guest_x = -1;
+         d->mouse_guest_y = -1;
+ 
+-        if (spice_display_get_modifiers_state(display) & SPICE_GDK_BUTTONS_MASK) {
++        if (d->game_mouse ||
++            spice_display_get_modifiers_state(display) & SPICE_GDK_BUTTONS_MASK) {
+             try_mouse_grab(display);
+         }
+         break;
+@@ -3378,6 +3352,11 @@
+     if (gtk_stack_get_visible_child(d->stack) == gl) {
+         gtk_gl_area_queue_render(GTK_GL_AREA(gl));
+         d->egl.call_draw_done = TRUE;
++        /* GTK draws OpenGL under Wayland with a fixed 60 Hz, and Windows has to
++         * wait for every frame to be drawn. */
++        G_GNUC_BEGIN_IGNORE_DEPRECATIONS
++        gdk_window_process_updates(gtk_widget_get_window(gl), TRUE);
++        G_GNUC_END_IGNORE_DEPRECATIONS
+     } else {
+         spice_egl_update_display(display);
+         spice_display_channel_gl_draw_done(d->display);
+@@ -3396,6 +3375,42 @@
+ }
+ #endif
+ 
++static void set_game_mouse(SpiceDisplay *display, gboolean game_mouse)
++{
++    SpiceDisplayPrivate *d = display->priv;
++
++    if (d->game_mouse == game_mouse || !d->main)
++        return;
++    d->game_mouse = game_mouse;
++    spice_main_channel_request_mouse_mode(d->main, game_mouse ? SPICE_MOUSE_MODE_SERVER :
++                                                                SPICE_MOUSE_MODE_CLIENT);
++    if (game_mouse)
++        try_mouse_grab(display);
++}
++
++/* mouse.ps1 in Windows reports whether a game has hidden the pointer. */
++static void mouse_port_data(SpicePortChannel *port, gpointer data, int size, SpiceDisplay *display)
++{
++    gchar *name = NULL;
++
++    g_object_get(port, "port-name", &name, NULL);
++    if (size > 0 && g_strcmp0(name, "org.windows-vm.mouse") == 0)
++        set_game_mouse(display, ((const char *)data)[size - 1] == '1');
++    g_free(name);
++}
++
++static void mouse_port_opened(SpicePortChannel *port, GParamSpec *pspec G_GNUC_UNUSED,
++                              SpiceDisplay *display)
++{
++    gchar *name = NULL;
++    gboolean opened = FALSE;
++
++    g_object_get(port, "port-name", &name, "port-opened", &opened, NULL);
++    if (!opened && g_strcmp0(name, "org.windows-vm.mouse") == 0)
++        set_game_mouse(display, FALSE);
++    g_free(name);
++}
++
+ static void channel_new(SpiceSession *s, SpiceChannel *channel, SpiceDisplay *display)
+ {
+     SpiceDisplayPrivate *d = display->priv;
+@@ -3473,6 +3488,14 @@
+         return;
+     }
+ 
++    if (SPICE_IS_PORT_CHANNEL(channel)) {
++        spice_g_signal_connect_object(channel, "port-data",
++                                      G_CALLBACK(mouse_port_data), display, 0);
++        spice_g_signal_connect_object(channel, "notify::port-opened",
++                                      G_CALLBACK(mouse_port_opened), display, 0);
++        return;
++    }
++
+     if (SPICE_IS_INPUTS_CHANNEL(channel)) {
+         d->inputs = SPICE_INPUTS_CHANNEL(channel);
+         spice_channel_connect(channel);
+--- a/src/channel-inputs.c
++++ b/src/channel-inputs.c
+@@ -144,6 +144,9 @@
+ 
+ /* ------------------------------------------------------------------ */
+ 
++/* The virtio mouse driver in Windows cuts off everything above this. */
++#define MAX_MOTION 127
++
+ static SpiceMsgOut* mouse_motion(SpiceInputsChannel *channel)
+ {
+     SpiceInputsChannelPrivate *c = channel->priv;
+@@ -154,15 +157,15 @@
+         return NULL;
+ 
+     motion.buttons_state = c->bs;
+-    motion.dx            = c->dx;
+-    motion.dy            = c->dy;
++    motion.dx            = CLAMP(c->dx, -MAX_MOTION, MAX_MOTION);
++    motion.dy            = CLAMP(c->dy, -MAX_MOTION, MAX_MOTION);
+     msg = spice_msg_out_new(SPICE_CHANNEL(channel),
+                             SPICE_MSGC_INPUTS_MOUSE_MOTION);
+     msg->marshallers->msgc_inputs_mouse_motion(msg->marshaller, &motion);
+ 
+     c->motion_count++;
+-    c->dx = 0;
+-    c->dy = 0;
++    c->dx -= motion.dx;
++    c->dy -= motion.dy;
+ 
+     return msg;
+ }
+@@ -214,11 +217,8 @@
+     if (spice_channel_get_read_only(SPICE_CHANNEL(channel)))
+         return;
+ 
+-    msg = mouse_motion(channel);
+-    if (!msg) /* if no motion */
+-        return;
+-
+-    spice_msg_out_send(msg);
++    while ((msg = mouse_motion(channel)))
++        spice_msg_out_send(msg);
+ }
+ 
+ /* coroutine context */
+@@ -249,10 +249,8 @@
+ 
+     c->motion_count -= SPICE_INPUT_MOTION_ACK_BUNCH;
+ 
+-    msg = mouse_motion(SPICE_INPUTS_CHANNEL(channel));
+-    if (msg) { /* if no motion, msg == NULL */
++    while ((msg = mouse_motion(SPICE_INPUTS_CHANNEL(channel))))
+         spice_msg_out_send_internal(msg);
+-    }
+ 
+     msg = mouse_position(SPICE_INPUTS_CHANNEL(channel));
+     if (msg) {

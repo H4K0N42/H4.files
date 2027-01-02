@@ -22,11 +22,13 @@ let
     ];
   });
 
-  viewer = pkgs.virt-viewer.overrideAttrs (old: {
+  spice-gtk = pkgs.spice-gtk.overrideAttrs (old: {
+    patches = (old.patches or [ ]) ++ [ ../../../../vibes/windows-vm/spice-gtk-niri.patch ];
+  });
+
+  viewer = (pkgs.virt-viewer.override { inherit spice-gtk; }).overrideAttrs (old: {
     postPatch = (old.postPatch or "") + ''
       sed -i '/<object class="GtkHeaderBar" id="header">/{n;s/True/False/}' src/resources/ui/virt-viewer.ui
-      # Otherwise shortcuts of niri go to Windows.
-      substituteInPlace src/virt-viewer-display-spice.c --replace-fail '"grab-keyboard", TRUE' '"grab-keyboard", FALSE'
       # The agent in Windows starts again when someone signs in, and only gets the size of the window if it is sent once more.
       substituteInPlace src/virt-viewer-session-spice.c --replace-fail \
         'virt_viewer_signal_connect_object(channel, "notify::agent-connected",' \
@@ -140,7 +142,7 @@ let
       export SDL_QUIT_ON_LAST_WINDOW_CLOSE=0
       # With two monitors PowerPoint shows slides on the second one, where FreeRDP does not display them.
       monitor=$(sdl-freerdp /list:monitor | awk -F '[][]' '/\*/ { print $2 }')
-      exec sdl-freerdp "/v:$ip" /u:Hagen /p: /sec:nla /cert:ignore /gdi:hw /gfx:progressive /sound +clipboard -grab-keyboard \
+      exec sdl-freerdp "/v:$ip" /u:Hagen /p: /sec:nla /cert:ignore /gdi:hw /gfx:progressive /sound +clipboard \
         "/kbd:layout:0x00000407,lang:0x0407,remap:0x15b=0x0,remap:0x15c=0x0" \
         "/app:program:$1,name:$2" /multimon "/monitors:$monitor"
     '';
@@ -168,6 +170,10 @@ in
     '';
   };
 
+  xdg.configFile."freerdp/sdl-freerdp.json".text = builtins.toJSON {
+    SDL_KeyModMask = [ "KMOD_NONE" ];
+  };
+
   xdg.desktopEntries = {
     windows-word = office "Word" "WINWORD.EXE";
     windows-excel = office "Excel" "EXCEL.EXE";
@@ -177,7 +183,7 @@ in
       exec = lib.getExe windows;
     };
     windows-stop = {
-      name = "WIN Close";
+      name = "WIN Exit";
       exec = "${lib.getExe windows} stop";
     };
   };
