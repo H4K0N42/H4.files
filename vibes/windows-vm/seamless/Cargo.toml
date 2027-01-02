@@ -5,7 +5,7 @@ edition = "2024"
 
 [dependencies]
 gdk = "0.18"
-glib = "0.18"
+glib = "0.20"
 gtk = { version = "0.18", features = ["v3_24"] }
 
 [build-dependencies]
