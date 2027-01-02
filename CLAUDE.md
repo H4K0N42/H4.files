@@ -237,7 +237,11 @@ unmounted after the VM stops, until `systemctl start mnt-ssd.automount`. The VM 
 which the GPU driver Yttrium needs, stays off outside of the VM. `vmx` is hidden from the VM, since Windows otherwise runs its own hypervisor
 (memory integrity) inside it, which makes everything slow. Single windows come from `sdl-freerdp`, whose support for them is still
 experimental; `freerdp-niri.patch` adapts it to niri and confirms the question whether another sign-in may be ended. `guest/` ends up on a CD in the VM; `setup.cmd` on it sets up Windows. Logons without a password only
-work in the VM; `boot.ps1` switches that at every start of Windows.
+work in the VM; `boot.ps1` switches that at every start of Windows. It also copies itself and `idle.ps1` from the CD first, so changes to these two
+arrive with the next start. `idle.ps1` shuts the VM down after 15 minutes without a connection, an open window or a file open over the share.
+The SSD and the network card are virtio devices. Windows can only start from the SSD if `viostor` was installed before while a virtio disk was present, so
+a new Windows needs `bus='sata'` for the SSD and a small virtio disk next to it for the first start. `test.nix` tests the hook and the share in VMs
+(command in its first line, about a minute); run it after every change to them, since a mistake there can destroy the file system of the SSD.
 Windows draws its remote desktop on the GPU only with `yttrium-rdp.patch`: the released Yttrium driver rejects the shared images of RDP's virtual
 monitor, which makes `dwm.exe` crash. The patch also lets the stencil test pass without a stencil buffer, otherwise slides with 3D models stay black. Nix builds only that one DLL (`viogpu_d3d10`) itself; `catalog.py` then replaces its hash in the signed driver
 catalog, whose entries must stay sorted, and `DriverVer` must go up with every change, or Windows keeps the old driver. A new driver on the CD is not installed by itself.

@@ -14,6 +14,9 @@ foreach ($store in 'Root', 'TrustedPublisher') {
     Import-Certificate "$PSScriptRoot\driver.cer" -CertStoreLocation "Cert:\LocalMachine\$store" | Out-Null
 }
 Run pnputil /add-driver "$PSScriptRoot\driver\viogpu3d.inf" /install
+foreach ($driver in 'netkvm', 'viostor') {
+    Run pnputil /add-driver "$PSScriptRoot\$driver\$driver.inf" /install
+}
 
 $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services'
 New-Item $policy -Force | Out-Null
@@ -30,7 +33,7 @@ New-NetFirewallRule -Name windows-vm-block -DisplayName 'windows-vm block' -Dire
 
 $folder = "$env:ProgramFiles\windows-vm"
 New-Item $folder -ItemType Directory -Force | Out-Null
-Copy-Item "$PSScriptRoot\boot.ps1" $folder -Force
+Copy-Item "$PSScriptRoot\boot.ps1", "$PSScriptRoot\idle.ps1" $folder -Force
 $action = New-ScheduledTaskAction -Execute powershell.exe -Argument "-NoProfile -ExecutionPolicy Bypass -File `"$folder\boot.ps1`""
 $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
 Register-ScheduledTask windows-vm -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -Settings $settings `

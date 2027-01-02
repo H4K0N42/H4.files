@@ -5,6 +5,24 @@ $ErrorActionPreference = 'Stop'
 $vm = (Get-CimInstance Win32_ComputerSystem).Manufacturer -eq 'QEMU'
 $control = 'HKLM:\SYSTEM\CurrentControlSet\Control'
 
+if ($vm) {
+    try {
+        $cd = [IO.DriveInfo]::GetDrives() | Where-Object { $_.IsReady -and $_.VolumeLabel -eq 'WINDOWS-VM' } | Select-Object -First 1
+        $changed = foreach ($name in 'idle.ps1', 'boot.ps1') {
+            $new = "$($cd.RootDirectory)$name"
+            $old = "$PSScriptRoot\$name"
+            if ($cd -and (-not (Test-Path $old) -or (Get-FileHash $new).Hash -ne (Get-FileHash $old).Hash)) {
+                Copy-Item $new $old -Force
+                $name
+            }
+        }
+    } catch { Write-Warning $_ }
+    if ($changed -contains 'boot.ps1') {
+        & $PSCommandPath
+        exit
+    }
+}
+
 # Without this, every program opened as a single window brings Steam, Discord and the like along.
 foreach ($name in 'DisableLocalMachineRun', 'DisableCurrentUserRun') {
     Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer' $name ([int]$vm) -Type DWord
@@ -30,6 +48,13 @@ if ($vm) {
     if (-not (Get-SmbShare ssd -ErrorAction SilentlyContinue)) {
         New-SmbShare ssd "$env:SystemDrive\" -Temporary -FullAccess "$env:COMPUTERNAME\Hagen" | Out-Null
     }
+    # conhost keeps the console window from flashing up.
+    $action = New-ScheduledTaskAction -Execute conhost.exe -Argument "--headless powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$PSScriptRoot\idle.ps1`""
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit 0
+    Register-ScheduledTask windows-vm-idle -Action $action -Trigger (New-ScheduledTaskTrigger -AtLogOn -User "$env:COMPUTERNAME\Hagen") `
+        -Settings $settings -Force -Principal (New-ScheduledTaskPrincipal -UserId "$env:COMPUTERNAME\Hagen" -LogonType Interactive -RunLevel Highest) | Out-Null
+    Register-ScheduledTask windows-vm-idle-system -Action $action -Settings $settings -User SYSTEM -RunLevel Highest -Force | Out-Null
+    Start-ScheduledTask windows-vm-idle-system
 } else {
     Disable-NetFirewallRule -Name windows-vm-block
 }

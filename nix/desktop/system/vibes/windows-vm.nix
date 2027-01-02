@@ -106,6 +106,11 @@ let
         }
         replace viogpu3d.inf viogpu3d.inf
         replace ${yttriumD3d}/viogpu_d3d10.dll x64/viogpu_d3d10_x64.dll
+        for driver in NetKVM viostor; do
+          mkdir iso/''${driver,,}
+          cp ${pkgs.virtio-win}/$driver/w11/amd64/* iso/''${driver,,}/
+        done
+        rm iso/*/*.pdb
         cp ${../../../../vibes/windows-vm/guest}/* iso/
         chmod -R u+w iso
         unix2dos -q iso/*.cmd iso/*.ps1
@@ -143,6 +148,7 @@ let
         <access mode='shared'/>
       </memoryBacking>
       <vcpu>12</vcpu>
+      <iothreads>1</iothreads>
       <os>
         <type arch='x86_64' machine='q35'>hvm</type>
         <loader readonly='yes' type='pflash' format='raw'>/run/libvirt/nix-ovmf/edk2-x86_64-code.fd</loader>
@@ -191,17 +197,17 @@ let
           if discardWrites then
             ''
               <disk type='file' device='disk'>
-                <driver name='qemu' type='qcow2' cache='none' io='native' discard='unmap'/>
+                <driver name='qemu' type='qcow2' cache='none' io='native' discard='unmap' iothread='1'/>
                 <source file='${state}/test/disk.qcow2'/>
             ''
           else
             ''
               <disk type='block' device='disk'>
-                <driver name='qemu' type='raw' cache='none' io='native' discard='unmap'/>
+                <driver name='qemu' type='raw' cache='none' io='native' discard='unmap' iothread='1'/>
                 <source dev='${ssd}'/>
             ''
         }
-          <target dev='sdb' bus='sata' rotation_rate='1'/>
+          <target dev='vda' bus='virtio'/>
           <boot order='2'/>
         </disk>
         <disk type='file' device='cdrom'>
@@ -214,7 +220,7 @@ let
         <interface type='network'>
           <mac address='52:54:00:77:69:6e'/>
           <source network='default'/>
-          <model type='e1000e'/>
+          <model type='virtio'/>
         </interface>
         <input type='tablet' bus='usb'/>
         <tpm model='tpm-crb'>
@@ -338,9 +344,12 @@ let
       util-linux
     ];
     text = ''
-      options=username=Hagen,password=,vers=3.1.1,uid=1000,gid=100,file_mode=0770,dir_mode=0770,noperm,soft
+      options=username=Hagen,password=,vers=3.1.1,uid=1000,gid=100,file_mode=0770,dir_mode=0770,noperm,soft,echo_interval=5
       while true; do
-        if ! findmnt -t cifs /mnt/ssd >/dev/null; then
+        if findmnt -t cifs /mnt/ssd >/dev/null; then
+          # A shutdown from inside Windows comes without a warning, so nothing may stay unwritten for long.
+          timeout 10 sync -f /mnt/ssd || true
+        else
           ip=$(virsh -c qemu:///system domifaddr windows | awk '/ipv4/ { sub("/.*", "", $4); print $4; exit }') || ip=
           if [ -n "$ip" ] && nc -z -w 1 "$ip" 445; then
             mount -t cifs -o "$options${lib.optionalString discardWrites ",ro"}" "//$ip/ssd" /mnt/ssd || true
@@ -348,6 +357,28 @@ let
         fi
         sleep 3
       done
+    '';
+  };
+
+  unshare = pkgs.writeShellApplication {
+    name = "windows-vm-unshare";
+    runtimeInputs = with pkgs; [
+      coreutils
+      netcat
+      systemd
+      util-linux
+    ];
+    text = ''
+      source=$(findmnt -nro SOURCE -t cifs /mnt/ssd) || exit 0
+      ip=''${source#//}
+      if nc -z -w 1 "''${ip%%/*}" 445; then
+        timeout 10 sync -f /mnt/ssd || true
+        umount /mnt/ssd || umount -l /mnt/ssd
+      else
+        # The mount disappears at once, but umount then waits for the answer of a Windows that is already gone.
+        systemd-run --quiet --collect umount -l -f /mnt/ssd
+        while findmnt -t cifs /mnt/ssd >/dev/null; do sleep 0.1; done
+      fi
     '';
   };
 in
@@ -367,10 +398,24 @@ in
   systemd.services.windows-vm-share = {
     serviceConfig = {
       ExecStart = lib.getExe share;
-      ExecStopPost = "-${lib.getExe' pkgs.util-linux "umount"} -l -t cifs /mnt/ssd";
-      TimeoutStopSec = 5;
+      ExecStopPost = "-${lib.getExe unshare}";
+      TimeoutStopSec = 20;
     };
   };
+
+  # Lets `windows stop` unmount the share while Windows can still answer.
+  security.polkit.extraConfig = ''
+    polkit.addRule(function (action, subject) {
+      if (action.id == "org.freedesktop.systemd1.manage-units" &&
+          action.lookup("unit") == "windows-vm-share.service" && subject.user == "hagen") {
+        return polkit.Result.YES;
+      }
+    });
+  '';
+
+  systemd.tmpfiles.rules = [
+    "w /sys/kernel/mm/transparent_hugepage/shmem_enabled - - - - advise"
+  ];
 
   systemd.services.windows-vm = {
     wantedBy = [ "multi-user.target" ];

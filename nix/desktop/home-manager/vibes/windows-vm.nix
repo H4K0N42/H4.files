@@ -42,8 +42,15 @@ let
       }
 
       if [ "''${1:-}" = stop ]; then
+        if [ "$(virsh domstate windows)" != running ]; then exit; fi
+        systemctl stop windows-vm-share
         virsh shutdown windows
-        exit
+        for _ in {1..90}; do
+          if [ "$(virsh domstate windows)" != running ]; then exit; fi
+          sleep 1
+        done
+        systemctl start windows-vm-share
+        fail "Windows fährt nicht herunter. Ist noch ein Dokument offen?"
       fi
 
       ready() {
